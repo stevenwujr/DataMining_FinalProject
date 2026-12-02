@@ -1,0 +1,47 @@
+已輸出完整多模態特徵資料集：data\processed\rentals_features_multimodal.csv（114,907 列 × 108 欄）
+
+== 1. 4-Fold Quarterly Walk-Forward CV（2025Q3–2026Q2） ==
+  B. 空間模型(昨日基準)          | Random Forest  | WF MAE  2,459 元 | WF MAPE 11.73% | WF R² 0.8822 (43.1s)
+  B. 空間模型(昨日基準)          | XGBoost        | WF MAE  2,503 元 | WF MAPE 12.30% | WF R² 0.8894 (40.2s)
+  M1. +人口與遷徙             | Random Forest  | WF MAE  2,650 元 | WF MAPE 12.85% | WF R² 0.8727 (65.8s)
+  M1. +人口與遷徙             | XGBoost        | WF MAE  2,587 元 | WF MAPE 12.78% | WF R² 0.8844 (77.6s)
+  M2. +總經指標(直接)          | Random Forest  | WF MAE  2,616 元 | WF MAPE 12.42% | WF R² 0.8672 (67.8s)
+  M2. +總經指標(直接)          | XGBoost        | WF MAE  2,699 元 | WF MAPE 12.83% | WF R² 0.8489 (93.5s)
+  M3. +完整多模態(直接)         | Random Forest  | WF MAE  2,718 元 | WF MAPE 12.98% | WF R² 0.8611 (320.8s)
+  M3. +完整多模態(直接)         | XGBoost        | WF MAE  2,767 元 | WF MAPE 13.13% | WF R² 0.8378 (46.4s)
+  M4. +人口+房租指數平減         | Random Forest  | WF MAE  2,606 元 | WF MAPE 12.81% | WF R² 0.8762 (69.9s)
+  M4. +人口+房租指數平減         | XGBoost        | WF MAE  2,577 元 | WF MAPE 12.80% | WF R² 0.8844 (49.9s)
+
+== 2. 2026Q3 測試集比較（Train=107,623 / Test=6,133） ==
+  B. 空間模型(昨日基準)          | Random Forest  | Test MAE  2,261 元 | Test MAPE 10.80% | Test R² 0.8817 | Bias -2.98% (21.8s)
+  B. 空間模型(昨日基準)          | XGBoost        | Test MAE  2,357 元 | Test MAPE 11.70% | Test R² 0.8844 | Bias -2.16% (11.7s)
+  M1. +人口與遷徙             | Random Forest  | Test MAE  2,440 元 | Test MAPE 11.82% | Test R² 0.8722 | Bias -3.00% (25.6s)
+  M1. +人口與遷徙             | XGBoost        | Test MAE  2,418 元 | Test MAPE 12.05% | Test R² 0.8780 | Bias -2.02% (19.1s)
+  M2. +總經指標(直接)          | Random Forest  | Test MAE  2,318 元 | Test MAPE 11.16% | Test R² 0.8808 | Bias -3.26% (35.6s)
+  M2. +總經指標(直接)          | XGBoost        | Test MAE  2,401 元 | Test MAPE 11.83% | Test R² 0.8830 | Bias -2.71% (18.3s)
+  M3. +完整多模態(直接)         | Random Forest  | Test MAE  2,430 元 | Test MAPE 11.83% | Test R² 0.8741 | Bias -3.03% (43.1s)
+  M3. +完整多模態(直接)         | XGBoost        | Test MAE  2,459 元 | Test MAPE 12.11% | Test R² 0.8758 | Bias -3.23% (20.7s)
+  M4. +人口+房租指數平減         | Random Forest  | Test MAE  2,387 元 | Test MAPE 11.70% | Test R² 0.8771 | Bias -1.99% (39.6s)
+  M4. +人口+房租指數平減         | XGBoost        | Test MAE  2,428 元 | Test MAPE 12.12% | Test R² 0.8795 | Bias -1.85% (19.6s)
+[圖] reports/figures/multimodal_01_compare.png
+
+== 多模態 XGBoost（M3）新加入之人口與總經特徵 SHAP 貢獻排行 ==
+  [總經   ] salary_mean_10k                平均影響 ±3.68%
+  [總經   ] salary_median_10k              平均影響 ±2.55%
+  [人口/遷徙] pop_log                        平均影響 ±1.30%
+  [人口/遷徙] feat_small_hh_suite            平均影響 ±1.15%
+  [總經   ] rent_index_to_salary_ratio     平均影響 ±0.91%
+  [總經   ] salary_mean_25_29_10k          平均影響 ±0.73%
+  [人口/遷徙] households_log                 平均影響 ±0.57%
+  [人口/遷徙] avg_household_size             平均影響 ±0.51%
+  [人口/遷徙] pop_yoy_pct                    平均影響 ±0.47%
+  [人口/遷徙] net_migration_12m_rate_per_1k  平均影響 ±0.42%
+  [人口/遷徙] in_migration_rate_per_1k       平均影響 ±0.31%
+  [總經   ] cpi_rent_index                 平均影響 ±0.16%
+  [人口/遷徙] net_migration_rate_per_1k      平均影響 ±0.16%
+  [總經   ] mortgage_loan_log              平均影響 ±0.16%
+  [總經   ] salary_mean_30_39_10k          平均影響 ±0.14%
+  [總經   ] cpi_rent_yoy_pct               平均影響 ±0.09%
+  [總經   ] mortgage_rate_pct              平均影響 ±0.07%
+  [人口/遷徙] feat_inflow_mrt                平均影響 ±0.06%
+[圖] reports/figures/multimodal_02_shap.png

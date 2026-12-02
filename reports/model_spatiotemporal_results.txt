@@ -1,0 +1,30 @@
+可用案件總數：113,756 筆（2023Q3–2026Q3）
+季度滾動驗證（Walk-Forward CV）：2025Q3, 2025Q4, 2026Q1, 2026Q2；最終測試集：2026Q3
+
+== 1. 季度滾動擴展視窗驗證（Quarterly Walk-Forward CV: 2025Q3–2026Q2） ==
+  A. Baseline (原始特徵)         | Random Forest  | WF MAE  2,865 元 | WF MAPE 13.81% | WF R² 0.8494 (29.2s)
+  A. Baseline (原始特徵)         | XGBoost        | WF MAE  2,761 元 | WF MAPE 13.61% | WF R² 0.8712 (22.4s)
+  B. 昨日空間模型 (POI+交互)         | Random Forest  | WF MAE  2,459 元 | WF MAPE 11.73% | WF R² 0.8822 (42.1s)
+  B. 昨日空間模型 (POI+交互)         | XGBoost        | WF MAE  2,503 元 | WF MAPE 12.30% | WF R² 0.8894 (36.1s)
+  C. 今日五步驟時空模型               | Random Forest  | WF MAE  2,607 元 | WF MAPE 13.09% | WF R² 0.8800 (79.9s)
+  C. 今日五步驟時空模型               | XGBoost        | WF MAE  2,579 元 | WF MAPE 12.89% | WF R² 0.8867 (36.6s)
+
+== 2. 最新一季測試集比較（2026Q3，Train=107,623 / Test=6,133） ==
+  A. Baseline (原始特徵)         | Random Forest  | Test MAE  2,682 元 | Test MAPE 12.90% | Test R² 0.8481 (15.9s)
+  A. Baseline (原始特徵)         | XGBoost        | Test MAE  2,588 元 | Test MAPE 12.97% | Test R² 0.8687 (8.7s)
+  B. 昨日空間模型 (POI+交互)         | Random Forest  | Test MAE  2,261 元 | Test MAPE 10.80% | Test R² 0.8817 (24.3s)
+  B. 昨日空間模型 (POI+交互)         | XGBoost        | Test MAE  2,357 元 | Test MAPE 11.70% | Test R² 0.8844 (11.9s)
+  C. 今日五步驟時空模型               | Random Forest  | Test MAE  2,446 元 | Test MAPE 12.33% | Test R² 0.8784 (26.3s)
+  C. 今日五步驟時空模型               | XGBoost        | Test MAE  2,433 元 | Test MAPE 12.28% | Test R² 0.8811 (13.0s)
+
+== 3. 2026Q3 測試集預測偏差檢核（Median Signed Error：(預測-實際)/實際，越接近 0% 越好） ==
+  A. Baseline (原始特徵)         | Random Forest  | Median Bias: -2.83%
+  A. Baseline (原始特徵)         | XGBoost        | Median Bias: -1.69%
+  B. 昨日空間模型 (POI+交互)         | Random Forest  | Median Bias: -2.98%
+  B. 昨日空間模型 (POI+交互)         | XGBoost        | Median Bias: -2.16%
+  C. 今日五步驟時空模型               | Random Forest  | Median Bias: -0.66%
+  C. 今日五步驟時空模型               | XGBoost        | Median Bias: -1.11%
+
+已儲存五步驟時空版模型：models/xgb_rent_spatiotemporal.joblib（全部 113,756 筆）
+[圖] reports/figures/spatiotemporal_01_compare.png
+[圖] reports/figures/spatiotemporal_02_walkforward.png

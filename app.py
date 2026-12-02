@@ -1,4 +1,4 @@
-"""租金合理性檢查小工具（Streamlit）
+"""租金合理性檢查小工具（Streamlit — Model B 空間特徵升級版）
 
 啟動（在專案根目錄）：
     streamlit run app.py
@@ -30,14 +30,31 @@ def load_checker() -> RentChecker:
 rc = load_checker()
 
 st.title("這間房開價合理嗎？")
-st.caption("依內政部實價登錄雙北租賃成交資料（2023/07–2026/08，約 11.5 萬筆）訓練的 XGBoost 模型，"
-           "估算條件相近物件的合理月租。")
+st.caption(
+    "採用 **Model B 空間強化版 XGBoost 模型**（結合 11.4 萬筆雙北實價登錄租賃資料 ＋ "
+    "197 座捷運／高鐵／臺鐵站、41 家醫學中心／教學醫院、140 所滿額學區與大專院校空間特徵；"
+    "2026Q3 測試集 MAPE 11.7%、R² 0.884）。"
+)
 
 # ---------------- 輸入 ----------------
 with st.sidebar:
     st.header("物件條件")
     city = st.radio("縣市", ["臺北市", "新北市"], horizontal=True)
     district = st.selectbox("行政區", rc.districts(city))
+
+    st.subheader("微區位定位（計算交通／醫療／學區）")
+    loc_mode = st.radio("定位方式", ["路段", "鄰近捷運站", "全區典型位置"], horizontal=True)
+    loc_selection = None
+    if loc_mode == "路段":
+        road_opts = rc.roads(city, district)
+        if road_opts:
+            loc_selection = st.selectbox("選擇路段（依實價成交量排序）", road_opts)
+    elif loc_mode == "鄰近捷運站":
+        mrt_opts = rc.mrt_stations(city, district)
+        if mrt_opts:
+            loc_selection = st.selectbox("選擇鄰近捷運站", mrt_opts)
+
+    st.subheader("房屋規格")
     rent_type = st.selectbox("出租型態", ["整棟(戶)出租", "獨立套房", "分租套房", "分租雅房", "分層出租"], index=1)
     building = st.selectbox("建物型態", ["公寓(5樓含以下無電梯)", "華廈(10層含以下有電梯)",
                                        "住宅大樓(11層含以上有電梯)", "透天厝", "套房(1房1廳1衛)"], index=1)
@@ -65,7 +82,8 @@ with st.sidebar:
     asking = st.number_input("開價（元／月，選填）", min_value=0, max_value=500_000, value=0, step=500)
 
 x = {
-    "縣市": city, "鄉鎮市區": district, "出租型態": rent_type, "建物型態": building,
+    "縣市": city, "鄉鎮市區": district, "定位方式": loc_mode, "位置選擇": loc_selection,
+    "出租型態": rent_type, "建物型態": building,
     "租賃住宅服務": "社會住宅代管" if service.startswith("社會住宅") else "未填",
     "坪數": ping, "屋齡": age, "樓層": floor, "總樓層數": total_floor,
     "房": rooms, "廳": halls, "衛": baths,
@@ -85,7 +103,8 @@ with left:
     m1.metric("模型估計（元／月）", f"{res.predicted:,.0f}")
     m2.metric("合理下限（元／月）", f"{res.low:,.0f}")
     m3.metric("合理上限（元／月）", f"{res.high:,.0f}")
-    st.caption("合理區間：條件相近的物件中，約 80% 的成交租金落在這個範圍（測試集實際覆蓋 80.4%）。")
+    cov = rc.test_metrics.get("coverage", 0.80)
+    st.caption(f"合理區間：條件與區位相近的物件中，約 80% 的成交租金落在這個範圍（2026Q3 測試集實際覆蓋 {cov:.1%}）。")
 
     if res.verdict:
         color, desc = VERDICT_STYLE[res.verdict]
@@ -113,8 +132,7 @@ with left:
         st.info("在左側輸入開價，就能判斷偏貴、合理或划算。")
 
     st.subheader("為什麼是這個價格？")
-    st.caption("各條件讓這間房的每坪月租，比資料中的平均物件高或低多少（SHAP 解釋，前 8 項）。"
-               "注意：資料中約 7 成是社宅包租代管，所以一般物件的「社宅包租代管」一項會顯示為推高租金。")
+    st.caption("各條件（含交通、醫療、學區空間因子）讓這間房的每坪月租，比平均物件高或低多少（SHAP 解釋，前 8 項）。")
     contrib = res.contributions.head(8)
     chart = pd.DataFrame({"條件": contrib.index, "影響": (contrib.values * 100).round(1)})
     chart["方向"] = chart["影響"].map(lambda v: "推高租金" if v >= 0 else "壓低租金")
@@ -134,8 +152,17 @@ with left:
 
 with right:
     market = rc.market_type(city + district)
-    st.subheader("所在行政區")
-    st.markdown(f"**{city}{district}**：{market or '樣本不足，未分群'}")
+    nb = res.nearby
+    st.subheader("微區位與周邊機能")
+    st.markdown(f"**定位點：** {nb['location_label']}　｜　**市場類型：** {market or '樣本不足，未分群'}")
+    st.markdown(
+        f"- **最近捷運：** {nb['mrt_name']}（{nb['mrt_lines']}），步行約 **{nb['mrt_walk_m']:,} m**\n"
+        f"- **最近高鐵：** 高鐵{nb['hsr_name']}站，直線約 **{nb['hsr_dist_km']} km**\n"
+        f"- **最近教學醫院：** {nb['hosp_name']}（{nb['hosp_level']}），距離約 **{nb['hosp_dist_m']:,} m**\n"
+        f"- **最近額滿學區：** {nb['elem_name']}（步行 {nb['elem_walk_m']:,} m）、"
+        f"{nb['jh_name']}（步行 {nb['jh_walk_m']:,} m{'，✅ 學區範圍內' if nb['in_top_jh_zone'] else ''}）\n"
+        f"- **最近大學：** {nb['univ_name']}（步行 {nb['univ_walk_m']:,} m）"
+    )
 
     st.subheader("近一年相似成交")
     comps, stats = rc.comparables(x)
@@ -158,6 +185,6 @@ with right:
 with st.expander("使用限制"):
     st.markdown(
         "- 實價登錄只涵蓋經仲介或租賃住宅業者成交的案件，房東自租不必申報，因此行情偏向有業者經手的物件。\n"
-        "- 模型以每坪月租訓練，在最新一季測試集的平均誤差（MAPE）約 13%。\n"
-        "- 未納入裝潢、採光、屋況、距捷運站距離等資料中沒有的條件。\n"
+        "- 本工具採用 **Model B 空間強化版 XGBoost**（納入捷運／高鐵／臺鐵、醫學中心／教學醫院、額滿國中小與大專院校空間特徵），在 2026Q3 測試集之平均誤差（MAPE）已由原版 13.0% 降至 **11.7%**（R² 0.884）。\n"
+        "- 仍未納入室內裝潢新舊、採光通風、景觀等實價登錄中未記載的屋況條件。\n"
         "- 結果僅供看房比價參考，不構成任何租賃建議。")

@@ -1,0 +1,67 @@
+訓練集 107,623 筆（2023Q3–2026Q2）／測試集 6,133 筆（2026Q3）
+空間網格數（1km x 1km）：訓練集 503 格
+
+  1. Baseline (原始特徵)         | Random Forest  | Test MAE  2,682 元 | Test MAPE 12.90% | Test R² 0.8481 (10.7s)
+  1. Baseline (原始特徵)         | XGBoost        | Test MAE  2,588 元 | Test MAPE 12.97% | Test R² 0.8687 (6.3s)
+  2. + 交通/醫療/學區 & 交互         | Random Forest  | Test MAE  2,261 元 | Test MAPE 10.80% | Test R² 0.8817 (16.3s)
+  2. + 交通/醫療/學區 & 交互         | XGBoost        | Test MAE  2,357 元 | Test MAPE 11.70% | Test R² 0.8844 (7.6s)
+  3. + 全四階段 (含 OOF KNN)      | Random Forest  | Test MAE  2,312 元 | Test MAPE 11.10% | Test R² 0.8808 (17.0s)
+  3. + 全四階段 (含 OOF KNN)      | XGBoost        | Test MAE  2,356 元 | Test MAPE 11.69% | Test R² 0.8838 (8.7s)
+
+== Random Forest vs XGBoost 測試集比較表（2026Q3） ==
+                  特徵組            模型  特徵數  測試 MAE 測試 MAPE  測試 R²   秒數
+   1. Baseline (原始特徵) Random Forest   35 2,682 元  12.90% 0.8481 10.7
+   1. Baseline (原始特徵)       XGBoost   35 2,588 元  12.97% 0.8687  6.3
+   2. + 交通/醫療/學區 & 交互 Random Forest   66 2,261 元  10.80% 0.8817 16.3
+   2. + 交通/醫療/學區 & 交互       XGBoost   66 2,357 元  11.70% 0.8844  7.6
+3. + 全四階段 (含 OOF KNN) Random Forest   69 2,312 元  11.10% 0.8808 17.0
+3. + 全四階段 (含 OOF KNN)       XGBoost   69 2,356 元  11.69% 0.8838  8.7
+
+== 5-Fold 交叉驗證（Random KFold vs 1km 空間網格 GroupKFold，全四階段特徵） ==
+  Random Forest  | Random 5-Fold CV: MAE  2,405 元, MAPE 11.79%, R² 0.9048 | Spatial 1km GroupKFold (POI): MAE  3,530 元, MAPE 17.34%, R² 0.7732 (122s)
+  XGBoost        | Random 5-Fold CV: MAE  2,476 元, MAPE 12.27%, R² 0.9065 | Spatial 1km GroupKFold (POI): MAE  3,267 元, MAPE 16.13%, R² 0.8042 (73s)
+
+== XGBoost 空間模型 80% 合理區間測試集覆蓋率：80.8% ==
+已儲存空間版最終模型：models/xgb_rent_spatial.joblib（以全部 113,756 筆重新訓練）
+[圖] reports/figures/spatial_01_model_compare.png
+
+== SHAP 特徵重要性 Top 20（XGBoost 全四階段空間模型，測試集抽 3,000 筆） ==
+   1. spatial_knn_500m_log_unit_rent   平均影響 ±23.07%
+   2. 坪數                               平均影響 ±15.82%
+   3. rel_area_ratio_500m              平均影響 ±6.63%
+   4. 社會住宅包租代管                         平均影響 ±6.47%
+   5. 屋齡                               平均影響 ±4.37%
+   6. hsr_dist_m                       平均影響 ±4.07%
+   7. 月份序                              平均影響 ±3.04%
+   8. 租賃住宅服務                           平均影響 ±2.54%
+   9. 行政區                              平均影響 ±1.98%
+  10. 廳                                平均影響 ±1.76%
+  11. hsr_weighted_access              平均影響 ±1.64%
+  12. 建物型態                             平均影響 ±1.50%
+  13. mrt_walk_dist_m                  平均影響 ±1.47%
+  14. 衛                                平均影響 ±1.36%
+  15. 設備_冷氣                            平均影響 ±1.32%
+  16. 房                                平均影響 ±1.25%
+  17. 續租                               平均影響 ±1.24%
+  18. 附傢俱                              平均影響 ±1.14%
+  19. 多人共同承租                           平均影響 ±0.94%
+  20. 出租型態                             平均影響 ±0.92%
+
+== 空間與交互二元特徵 SHAP 方向檢核（控制其他條件後，有 − 無 對每坪月租影響） ==
+  mrt_core_350m                (n= 472)  +0.01%
+  mrt_sub_700m                 (n=1004)  -0.06%
+  mrt_nearest_is_interchange   (n= 657)  -0.18%
+  hsr_core_500m                (n=  16)  +0.09%
+  hsr_commute_2km              (n= 337)  -0.17%
+  hosp_donut_penalty           (n=  48)  -0.04%
+  hosp_golden_ring             (n= 571)  +0.08%
+  hosp_teaching_corridor       (n=1227)  -0.01%
+  med_center_golden_ring       (n= 170)  -0.01%
+  top_elem_noise_100m          (n=   6)  +1.27%
+  top_elem_golden_ring         (n= 240)  +0.09%
+  in_top_jh_zone               (n= 336)  +0.07%
+  univ_core_500m               (n= 173)  +0.08%
+  feat_jh_arbitrage            (n= 180)  -0.14%
+  feat_elem_family             (n=  81)  +0.68%
+[圖] reports/figures/spatial_02_shap_importance.png
+[圖] reports/figures/spatial_03_shap_beeswarm.png
