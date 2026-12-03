@@ -1,6 +1,6 @@
-"""租金合理性檢查（Model B：空間 POI ＋ 領域交互特徵版）：
-給定物件條件與微區位（路段／鄰近捷運站／全區典型位置），即時計算交通、醫療、學區空間特徵，
-回傳合理租金區間、偏貴／合理／划算判斷、周邊機能摘要與 SHAP 解釋。
+"""租金合理性檢查（Model B ＋ 生活機能，83 特徵）：
+給定物件條件與微區位（地圖點選／路段／鄰近捷運站／全區典型位置），即時計算交通、醫療、學區
+與生活機能空間特徵，回傳合理租金區間、偏貴／合理／划算判斷、周邊機能摘要與 SHAP 解釋。
 
 供 app.py（Streamlit 介面）使用，也可單獨 import 測試：
     from rent_checker import RentChecker
@@ -17,19 +17,29 @@ import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
 
+from life_features import POI_OUT, build_life_features
 from spatial_features import (
     HSR_TRAFFIC_WEIGHT,
     INTERCHANGE_NAMES,
     WALK_FACTOR,
     wgs84_to_twd97,
 )
+from train_model_b import extract_road
 
 ROOT = Path(__file__).resolve().parents[1]
 PROC = ROOT / "data" / "processed"
-MODEL = ROOT / "models" / "xgb_rent_model_b.joblib"
+MODEL = ROOT / "models" / "xgb_rent_model_life.joblib"
 CLEAN = PROC / "rentals_clean.csv"
 CLUSTERS = PROC / "district_clusters.csv"
 ROADS = PROC / "road_coords.csv"
+ROAD_LIFE = PROC / "road_life_stats.csv"
+GEOCODED = PROC / "rentals_geocoded.csv"
+LOCATE_MAX_M = 1500.0  # 地圖點選位置離最近成交物件超過此距離，視為沒有租屋資料
+
+LIFE_GROUP = "生活機能（餐飲／超商／超市…）"
+ENOUGH = ("充足", "普通", "較少")
+LIFE_LABELS = {"food": "餐飲", "conv": "便利商店", "super": "超市", "market": "傳統市場",
+               "pharm": "藥局", "bank": "銀行"}
 
 # 使用者介面不問、用典型值帶入的欄位
 DEFAULTS = {
@@ -73,6 +83,8 @@ class CheckResult:
     gap: float | None         # 開價相對預測值的差距（比例）
     contributions: pd.Series  # 各條件對每坪月租的影響（比例，已合併類別與空間群組）
     nearby: dict              # 周邊最近捷運、醫院、滿額學區與大學資訊
+    life: dict                # 生活機能摘要（畫面顯示用）
+    location: dict            # 實際估價位置（x/y、lat/lon、標籤、定位方式）
 
 
 class RentChecker:
@@ -82,6 +94,8 @@ class RentChecker:
         self.q = bundle["interval_log_quantiles"]
         self.cat_cols, self.num_cols = bundle["cat_cols"], bundle["num_cols"]
         self.test_metrics = bundle.get("test_metrics", {})
+        self.life_cols = bundle["life_cols"]
+        self.life_ref = bundle["life_ref"]
 
         self.data = pd.read_csv(CLEAN, encoding="utf-8-sig", parse_dates=["租賃日期"])
         self.data["行政區"] = self.data["縣市"] + self.data["鄉鎮市區"]
@@ -132,9 +146,23 @@ class RentChecker:
         # 各行政區預設典型座標（以路段中位數加權）
         self.dist_coords = (
             self.road_df.groupby(["縣市", "鄉鎮市區"])
-            .agg(x_3826=("x_3826", "median"), y_3826=("y_3826", "median"))
+            .agg(x_3826=("x_3826", "median"), y_3826=("y_3826", "median"),
+                 lon=("lon", "median"), lat=("lat", "median"))
             .to_dict("index")
         )
+
+        # 生活機能設施點位（OSM）
+        self.poi = pd.read_csv(POI_OUT, encoding="utf-8-sig")
+        self.tree_poi = cKDTree(self.poi[["x_3826", "y_3826"]].to_numpy(float))
+        self.road_life = pd.read_csv(ROAD_LIFE, encoding="utf-8-sig").set_index(["縣市", "鄉鎮市區", "路段"])
+
+        # 成交物件座標：地圖點選時反查縣市與行政區
+        geo = pd.read_csv(GEOCODED, encoding="utf-8-sig", usecols=["編號", "x_3826", "y_3826", "lon", "lat"])
+        geo = geo.merge(self.data[["編號", "縣市", "鄉鎮市區", "土地位置建物門牌"]], on="編號", how="inner")
+        geo["路段"] = geo.pop("土地位置建物門牌").map(extract_road)
+        self.geo = geo
+        self.geo_admin = geo[["縣市", "鄉鎮市區"]].to_numpy()
+        self.tree_geo = cKDTree(geo[["x_3826", "y_3826"]].to_numpy(float))
 
     # ---------- 選單選項 ----------
     def districts(self, city: str) -> list[str]:
@@ -153,8 +181,8 @@ class RentChecker:
 
     def resolve_location(
         self, city: str, district: str, mode: str, selection: str | None = None
-    ) -> tuple[float, float, str]:
-        """回傳 (x_3826, y_3826, 顯示標籤)。"""
+    ) -> dict:
+        """回傳 {x_3826, y_3826, lat, lon, label, mode}；找不到選項時回退到行政區典型位置。"""
         if mode == "路段" and selection:
             sub = self.road_df[
                 (self.road_df["縣市"] == city)
@@ -163,19 +191,93 @@ class RentChecker:
             ]
             if len(sub):
                 r = sub.iloc[0]
-                return float(r["x_3826"]), float(r["y_3826"]), f"{city}{district}{selection}"
+                return {"x_3826": float(r["x_3826"]), "y_3826": float(r["y_3826"]),
+                        "lat": float(r["lat"]), "lon": float(r["lon"]),
+                        "label": f"{city}{district}{selection}", "mode": "路段", "road": selection}
 
-        if mode == "鄰近捷運站" and selection:
+        if mode in ("鄰近捷運站", "捷運站") and selection:
             st_name = selection.split("（")[0]
             sub = self.mrt[(self.mrt["city"] == city) & (self.mrt["station_name"] == st_name)]
             if len(sub):
                 idx = sub.index[0]
-                return float(self.mrt_xy[idx, 0]), float(self.mrt_xy[idx, 1]), f"捷運{st_name}站周邊"
+                return {"x_3826": float(self.mrt_xy[idx, 0]), "y_3826": float(self.mrt_xy[idx, 1]),
+                        "lat": float(self.mrt.at[idx, "lat"]), "lon": float(self.mrt.at[idx, "lon"]),
+                        "label": f"捷運{st_name}站周邊", "mode": "捷運站"}
 
-        pt = self.dist_coords.get((city, district))
-        if pt:
-            return float(pt["x_3826"]), float(pt["y_3826"]), f"{city}{district}（典型位置）"
-        return 304000.0, 2770000.0, f"{city}{district}"
+        pt = self.dist_coords.get((city, district)) or {"x_3826": 304000.0, "y_3826": 2770000.0,
+                                                        "lon": 121.54, "lat": 25.04}
+        return {"x_3826": float(pt["x_3826"]), "y_3826": float(pt["y_3826"]),
+                "lat": float(pt["lat"]), "lon": float(pt["lon"]),
+                "label": f"{city}{district}（典型位置）", "mode": "全區典型位置"}
+
+    def locate(self, lat: float, lon: float) -> dict | None:
+        """地圖點選：由經緯度反查縣市／行政區（取最近的成交物件）；附近沒有租屋資料時回傳 None。"""
+        x, y = wgs84_to_twd97(np.array([lon]), np.array([lat]))
+        d, i = self.tree_geo.query([float(x[0]), float(y[0])], k=1)
+        if d > LOCATE_MAX_M:
+            return None
+        city, district = self.geo_admin[int(i)]
+        return {"x_3826": float(x[0]), "y_3826": float(y[0]), "lat": float(lat), "lon": float(lon),
+                "city": str(city), "district": str(district), "label": f"{city}{district}（地圖點選）",
+                "mode": "地圖點選"}
+
+    def pois_near(self, lat: float, lon: float, radius_m: float = 500.0) -> pd.DataFrame:
+        """地圖顯示用：某點周邊的生活機能設施點位（附與該點的距離）。"""
+        x, y = wgs84_to_twd97(np.array([lon]), np.array([lat]))
+        pt = np.array([float(x[0]), float(y[0])])
+        idx = self.tree_poi.query_ball_point(pt, r=radius_m)
+        sub = self.poi.iloc[idx][["category", "name", "lat", "lon", "x_3826", "y_3826"]].copy()
+        sub["dist_m"] = np.hypot(sub["x_3826"] - pt[0], sub["y_3826"] - pt[1])
+        return sub.drop(columns=["x_3826", "y_3826"])
+
+    def road_points(self, city: str, district: str, road: str) -> pd.DataFrame:
+        """地圖顯示用：某路段沿線的歷史成交物件座標。"""
+        g = self.geo
+        return g[(g["縣市"] == city) & (g["鄉鎮市區"] == district) & (g["路段"] == road)][["lat", "lon"]]
+
+    # ---------- 生活機能 ----------
+    def _pct(self, col: str, v: float) -> int:
+        """v 在全部成交物件中的百分位（0–100）。"""
+        return int(np.clip(np.searchsorted(self.life_ref[col], v, side="right") - 1, 0, 100))
+
+    @staticmethod
+    def _level(p: int, words: tuple = ("熱鬧", "普通", "較少")) -> str:
+        return words[0] if p >= 70 else words[1] if p >= 30 else words[2]
+
+    def life_features(self, loc: dict, city: str, district: str) -> tuple[dict, dict]:
+        """回傳 (模型輸入用 17 項生活機能特徵, 畫面顯示摘要)。路段模式改用整條路沿線物件的統計值。"""
+        mode = loc.get("mode")
+        key = (city, district, loc.get("road", ""))
+        if mode == "路段" and key in self.road_life.index:
+            r = self.road_life.loc[key]
+            feats = {c: float(r[c]) for c in self.life_cols}
+            rng = lambda c: (float(r[f"{c}_p10"]), float(r[f"{c}_p90"]))  # noqa: E731
+            s_lo, s_hi = rng("life_score_500m")
+            summary = {
+                "kind": "road", "n": int(r["筆數"]),
+                "pct": (self._pct("life_score_500m", s_lo), self._pct("life_score_500m", s_hi)),
+                "food": self._level(self._pct("life_food_500m", feats["life_food_500m"])),
+                "pharm": self._level(self._pct("life_pharm_500m", feats["life_pharm_500m"]), ENOUGH),
+                "bank": self._level(self._pct("life_bank_500m", feats["life_bank_500m"]), ENOUGH),
+                "conv": rng("life_conv_dist_m"), "super": rng("life_super_dist_m"),
+                "market": rng("life_market_dist_m"),
+            }
+            return feats, summary
+
+        coords = np.array([[loc["x_3826"], loc["y_3826"]]], dtype=float)
+        feats = build_life_features(coords, self.poi).iloc[0].astype(float).to_dict()
+        if mode == "全區典型位置":
+            return feats, {"kind": "district"}
+        summary = {
+            "kind": "point",
+            "pct": self._pct("life_score_500m", feats["life_score_500m"]),
+            "food": self._level(self._pct("life_food_500m", feats["life_food_500m"])),
+            "pharm": self._level(self._pct("life_pharm_500m", feats["life_pharm_500m"]), ENOUGH),
+            "bank": self._level(self._pct("life_bank_500m", feats["life_bank_500m"]), ENOUGH),
+            "conv": feats["life_conv_dist_m"], "super": feats["life_super_dist_m"],
+            "market": feats["life_market_dist_m"], "by_station": mode == "捷運站",
+        }
+        return feats, summary
 
     def options(self, col: str) -> list[str]:
         return self.data[col].value_counts().index.tolist()
@@ -313,23 +415,24 @@ class RentChecker:
         row["設備數"] = len(equip)
         row["月份序"] = self.latest_month
 
-        # 取得 TWD97 座標並即時計算 31 項空間 POI 與交互特徵
-        if "x_3826" in row and "y_3826" in row:
-            x_m, y_m = float(row["x_3826"]), float(row["y_3826"])
-            loc_label = row.get("位置標籤", f"{row['縣市']}{row['鄉鎮市區']}")
-        else:
-            x_m, y_m, loc_label = self.resolve_location(
+        # 取得估價位置：地圖點選直接帶座標（dict），其他方式由選單解析
+        loc = row.get("位置")
+        if not isinstance(loc, dict):
+            loc = self.resolve_location(
                 row["縣市"], row["鄉鎮市區"],
                 row.get("定位方式", "全區典型位置"),
                 row.get("位置選擇"),
             )
-        sp, nearby = self.compute_spatial_dict(x_m, y_m, row)
-        nearby["location_label"] = loc_label
+        # 即時計算 31 項交通／醫療／學區特徵 ＋ 17 項生活機能特徵
+        sp, nearby = self.compute_spatial_dict(loc["x_3826"], loc["y_3826"], row)
+        nearby["location_label"] = loc["label"]
+        life, life_summary = self.life_features(loc, row["縣市"], row["鄉鎮市區"])
         row.update(sp)
-        return pd.DataFrame([row])[self.cat_cols + self.num_cols], nearby
+        row.update(life)
+        return pd.DataFrame([row])[self.cat_cols + self.num_cols], nearby, life_summary, loc
 
     def check(self, x: dict, asking_rent: float | None = None) -> CheckResult:
-        X, nearby = self.build_row(x)
+        X, nearby, life, loc = self.build_row(x)
         log_ping = float(self.pipe.predict(X)[0])
         ping = float(X["坪數"].iloc[0])
         q = self.q.loc[X["出租型態"].iloc[0]]
@@ -340,7 +443,7 @@ class RentChecker:
         if asking_rent:
             gap = asking_rent / pred - 1
             verdict = "偏貴" if asking_rent > high else "划算" if asking_rent < low else "合理"
-        return CheckResult(pred, low, high, verdict, gap, self.explain(X), nearby)
+        return CheckResult(pred, low, high, verdict, gap, self.explain(X), nearby, life, loc)
 
     def explain(self, X: pd.DataFrame) -> pd.Series:
         """SHAP：這間房的各項條件讓每坪月租比『平均物件』高或低多少（%）。"""
@@ -356,6 +459,8 @@ class RentChecker:
                 if col.startswith(c + "_"):
                     return c
             col = col.replace("missingindicator_", "")
+            if col.startswith("life_"):
+                return LIFE_GROUP
             if col in TRANSIT_COLS:
                 return "交通機能（捷運／高鐵／臺鐵）"
             if col in HOSP_COLS:

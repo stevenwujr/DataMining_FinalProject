@@ -1,16 +1,19 @@
-"""租金合理性檢查小工具（Streamlit — Model B 空間特徵升級版）
+"""租金合理性檢查小工具（Streamlit — Model B ＋ 生活機能版）
 
 啟動（在專案根目錄）：
     streamlit run app.py
 """
+import math
 import sys
 from pathlib import Path
 
 import altair as alt
 import pandas as pd
 import streamlit as st
+from streamlit_folium import st_folium
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
+from map_ui import COLOR, LAYERS, base_map, poi_layer  # noqa: E402
 from rent_checker import EQUIPMENT, RentChecker  # noqa: E402
 
 st.set_page_config(page_title="這間房開價合理嗎？", page_icon="🏠", layout="wide")
@@ -20,6 +23,8 @@ VERDICT_STYLE = {
     "合理": ("#52514e", "落在合理區間內"),
     "划算": ("#2a78d6", "低於合理區間下限"),
 }
+MODES = ["地圖點選", "路段", "捷運站", "全區典型位置"]
+HISTORY_MAX = 5
 
 
 @st.cache_resource
@@ -28,31 +33,146 @@ def load_checker() -> RentChecker:
 
 
 rc = load_checker()
+ss = st.session_state
+# 搜尋紀錄按鈕靠左對齊、換行時不置中
+st.markdown("""<style>
+[data-testid="stSidebar"] [data-testid="stBaseButton-tertiary"]{justify-content:flex-start;text-align:left;width:100%}
+[data-testid="stSidebar"] [data-testid="stBaseButton-tertiary"] p{text-align:left}
+</style>""", unsafe_allow_html=True)
 
-st.title("這間房開價合理嗎？")
-st.caption(
-    "採用 **Model B 空間強化版 XGBoost 模型**（結合 11.4 萬筆雙北實價登錄租賃資料 ＋ "
-    "197 座捷運／高鐵／臺鐵站、41 家醫學中心／教學醫院、140 所滿額學區與大專院校空間特徵；"
-    "2026Q3 測試集 MAPE 11.7%、R² 0.884）。"
-)
+
+def dist_m(a: tuple, b: tuple) -> float:
+    """兩個 (lat, lon) 之間的近似距離（公尺）。"""
+    dy = (a[0] - b[0]) * 111_320
+    dx = (a[1] - b[1]) * 111_320 * math.cos(math.radians(a[0]))
+    return math.hypot(dx, dy)
+
+
+# ---------------- 狀態初始化 ----------------
+if "search" not in ss:
+    ss.city, ss.district, ss.mode = "臺北市", "大安區", "路段"
+    ss.history, ss.flash = [], None
+    ss.search = None          # 目前搜尋點（估價位置）
+    ss.view = None            # 地圖目前中心 (lat, lon)
+    ss.map_nonce = 0          # 需要把地圖「拉回」某個位置時 +1，讓地圖元件以新位置重建
+
+
+def set_search(loc: dict, city: str, district: str, record: bool = True) -> None:
+    """更新搜尋點、地圖中心與搜尋紀錄。"""
+    ss.search = {**loc, "city": city, "district": district}
+    ss.view = (loc["lat"], loc["lon"])
+    ss.map_nonce += 1
+    if record:
+        item = {"mode": ss.mode, "city": city, "district": district,
+                "road": ss.get("road"), "mrt": ss.get("mrt"), "search": ss.search}
+        ss.history = [h for h in ss.history
+                      if dist_m((h["search"]["lat"], h["search"]["lon"]), ss.view) > 5][-(HISTORY_MAX - 1):] + [item]
+
+
+# ---------------- 側邊欄回呼 ----------------
+def on_city() -> None:
+    ss.district = rc.districts(ss.city)[0]
+    on_district()
+
+
+def on_district() -> None:
+    if ss.mode == "地圖點選":  # 地圖模式下手動換區：把搜尋點移到該區典型位置
+        loc = rc.resolve_location(ss.city, ss.district, "全區典型位置")
+        set_search({**loc, "mode": "地圖點選", "label": f"{ss.city}{ss.district}（行政區中心）"},
+                   ss.city, ss.district)
+
+
+def estimate_here() -> None:
+    if not ss.view:
+        return
+    loc = rc.locate(*ss.view)
+    if loc is None:
+        ss.flash = "這個位置附近沒有足夠的租屋成交資料，無法估價。請把地圖移到有住宅的地方。"
+        return
+    ss.mode, ss.city, ss.district = "地圖點選", loc["city"], loc["district"]
+    set_search(loc, loc["city"], loc["district"])
+
+
+def go_back() -> None:
+    if ss.search:
+        ss.view = (ss.search["lat"], ss.search["lon"])
+        ss.map_nonce += 1
+
+
+def is_current(h: dict) -> bool:
+    s = ss.search
+    return bool(s) and h.get("mode") == s.get("mode") and dist_m((h["lat"], h["lon"]), (s["lat"], s["lon"])) < 5
+
+
+def map_action(fn) -> None:
+    """地圖下方按鈕：在片段內按下，需要整頁重跑才會更新側欄與估價。"""
+    fn()
+    ss.full_rerun = True
+
+
+def restore(i: int) -> None:
+    h = ss.history[i]
+    ss.mode, ss.city, ss.district = h["mode"], h["city"], h["district"]
+    if h["road"]:
+        ss.road = h["road"]
+    if h["mrt"]:
+        ss.mrt = h["mrt"]
+    set_search(h["search"], h["city"], h["district"], record=False)
+
 
 # ---------------- 輸入 ----------------
 with st.sidebar:
     st.header("物件條件")
-    city = st.radio("縣市", ["臺北市", "新北市"], horizontal=True)
-    district = st.selectbox("行政區", rc.districts(city))
+    st.radio("縣市（地圖點選時自動判斷）", ["臺北市", "新北市"], horizontal=True, key="city", on_change=on_city)
+    st.selectbox("行政區", rc.districts(ss.city), key="district", on_change=on_district)
+    city, district = ss.city, ss.district
 
-    st.subheader("微區位定位（計算交通／醫療／學區）")
-    loc_mode = st.radio("定位方式", ["路段", "鄰近捷運站", "全區典型位置"], horizontal=True)
-    loc_selection = None
-    if loc_mode == "路段":
-        road_opts = rc.roads(city, district)
-        if road_opts:
-            loc_selection = st.selectbox("選擇路段（依實價成交量排序）", road_opts)
-    elif loc_mode == "鄰近捷運站":
-        mrt_opts = rc.mrt_stations(city, district)
-        if mrt_opts:
-            loc_selection = st.selectbox("選擇鄰近捷運站", mrt_opts)
+    st.subheader("微區位定位")
+    mode = st.radio("定位方式", MODES, horizontal=True, key="mode")
+    selection = None
+    if mode == "路段":
+        selection = st.selectbox("選擇路段（依實價成交量排序，以整條路沿線統計）",
+                                 rc.roads(city, district), key="road")
+    elif mode == "捷運站":
+        selection = st.selectbox("選擇鄰近捷運站", rc.mrt_stations(city, district), key="mrt")
+    elif mode == "全區典型位置":
+        st.caption("行政區概估：典型位置無法代表整區，生活機能不顯示店數。")
+    else:
+        st.caption("拖曳地圖讓灰色圖釘對準房子，再按「在這裡估價」。")
+
+    # 依定位方式決定搜尋點
+    if mode == "地圖點選":
+        if ss.search is None:
+            loc = rc.resolve_location(city, district, "全區典型位置")
+            set_search({**loc, "mode": "地圖點選", "label": f"{city}{district}（行政區中心）"}, city, district)
+        elif ss.search.get("mode") != "地圖點選":  # 從其他模式切換過來：沿用目前位置
+            ss.search = {**ss.search, "mode": "地圖點選"}
+    else:
+        loc = rc.resolve_location(city, district, mode, selection)
+        s = ss.search
+        if (s is None or s.get("mode") != loc["mode"]
+                or dist_m((s["lat"], s["lon"]), (loc["lat"], loc["lon"])) > 1):
+            # 只切換定位方式（系統自動帶入第一個選項）不記入搜尋紀錄；使用者自己選路段／車站／行政區才記
+            set_search(loc, city, district, record=s is None or s.get("mode") == loc["mode"])
+    search = ss.search
+
+    box = st.container(border=True)
+    box.markdown(f"🔴 **目前搜尋點**　{search['label']}")
+    box.caption(f"{search['lat']:.5f}, {search['lon']:.5f}")
+    b1, b2 = st.columns(2)
+    b1.button("📍 在這裡估價", on_click=estimate_here, type="primary", width="stretch",
+              help="以地圖畫面中心（灰色圖釘）重新估價")
+    b2.button("↩ 回到搜尋點", on_click=go_back, width="stretch", help="地圖移回紅色搜尋點")
+    if ss.flash:
+        st.warning(ss.flash)
+    if ss.history:
+        with st.expander(f"搜尋紀錄（{len(ss.history)}）", expanded=False):
+            for i in range(len(ss.history) - 1, -1, -1):
+                h = ss.history[i]["search"]
+                current = is_current(h)
+                st.button(("📍 " if current else "") + h["label"], key=f"hist_{i}",
+                          on_click=restore, args=(i,), type="tertiary", disabled=current,
+                          help=f"座標 {h['lat']:.5f}, {h['lon']:.5f}" + ("（目前搜尋點）" if current else ""))
 
     st.subheader("房屋規格")
     rent_type = st.selectbox("出租型態", ["整棟(戶)出租", "獨立套房", "分租套房", "分租雅房", "分層出租"], index=1)
@@ -82,7 +202,7 @@ with st.sidebar:
     asking = st.number_input("開價（元／月，選填）", min_value=0, max_value=500_000, value=0, step=500)
 
 x = {
-    "縣市": city, "鄉鎮市區": district, "定位方式": loc_mode, "位置選擇": loc_selection,
+    "縣市": city, "鄉鎮市區": district, "定位方式": mode, "位置選擇": selection,
     "出租型態": rent_type, "建物型態": building,
     "租賃住宅服務": "社會住宅代管" if service.startswith("社會住宅") else "未填",
     "坪數": ping, "屋齡": age, "樓層": floor, "總樓層數": total_floor,
@@ -90,12 +210,100 @@ x = {
     "附傢俱": int(furniture), "有電梯": int(elevator), "有管理員": int(manager),
     "租金含管理費": int(mgmt_fee), "設備": equip,
 }
+if mode == "地圖點選":
+    x["位置"] = search
 if floor > total_floor:
     st.sidebar.warning("所在樓層高於總樓層數，請確認。")
 
 res = rc.check(x, asking or None)
 
+# ---------------- 標題 ----------------
+tm = rc.test_metrics
+st.title("這間房開價合理嗎？")
+st.caption(
+    f"採用 **Model B ＋ 生活機能 XGBoost 模型**（83 特徵：11.4 萬筆雙北實價登錄租賃資料 ＋ 交通／醫療／學區空間特徵 ＋ "
+    f"OpenStreetMap 生活機能；2026Q3 測試集 MAPE {tm.get('mape', 0):.1%}、R² {tm.get('r2', 0):.3f}）。"
+)
+
+
+# ---------------- 地圖（片段重跑：拖曳只更新地圖，不重算估價） ----------------
+def on_map_move(key: str) -> None:
+    """使用者拖曳／縮放地圖：只記下畫面中心與縮放，不改搜尋點、不重新估價。"""
+    out = ss.get(key) or {}
+    c = out.get("center")
+    if c:
+        ss.view = (c["lat"], c["lng"])
+
+
+@st.fragment
+def map_panel() -> None:
+    if ss.pop("full_rerun", False):
+        st.rerun()
+    s = ss.search
+    view = ss.view or (s["lat"], s["lon"])
+    road_pts = rc.road_points(s["city"], s["district"], s["road"]) if s.get("mode") == "路段" else None
+    m = base_map(s, rc.mrt, road_pts)  # 地圖 HTML 需保持固定，否則元件會整個重建、畫面跳回原點
+    pois = rc.pois_near(*view, radius_m=500) if s.get("mode") != "全區典型位置" else rc.poi.iloc[:0].assign(dist_m=[])
+    key = f"map_{ss.map_nonce}"
+    st_folium(
+        m, key=key, height=430, use_container_width=True,
+        returned_objects=["center", "zoom"], feature_group_to_add=poi_layer(pois),
+        on_change=lambda: on_map_move(key),
+    )
+    off = dist_m(ss.view or view, (s["lat"], s["lon"]))
+    road_legend = "　<span style='color:#2C2C2A'>●</span> 沿線成交物件"
+    legend = "　".join(f"<span style='color:{c}'>●</span> {n}" for k, n, c, _ in LAYERS if k != "mrt")
+    st.markdown(
+        f"<div style='font-size:0.8rem;color:#5f5e5a'>{legend}　<span style='color:#E24B4A'>●</span> 搜尋點　"
+        f"<span style='color:#888780'>●</span> 畫面中心"
+        f"{road_legend if s.get('mode') == '路段' else ''}</div>", unsafe_allow_html=True)
+    msg, b1, b2 = st.columns([4, 1.1, 1.1], vertical_alignment="center")
+    if ss.flash:
+        msg.warning(ss.flash)
+        ss.flash = None
+    elif off > 15:
+        msg.warning(f"已離開搜尋點（距離約 {off:,.0f} m）：下方仍是紅色搜尋點的估價，按「在這裡估價」更新。", icon="📍")
+    else:
+        msg.info("目前顯示：紅色搜尋點的估價。拖曳地圖可瀏覽其他區域；點一下地圖後可用滾輪縮放。", icon="🗺️")
+    b1.button("📍 在這裡估價", key="map_here", on_click=map_action, args=(estimate_here,), type="primary",
+              width="stretch", help="以地圖畫面中心（灰色圖釘）重新估價")
+    b2.button("↩ 回到搜尋點", key="map_back", on_click=map_action, args=(go_back,), width="stretch",
+              disabled=off <= 15, help="地圖移回紅色搜尋點")
+
+
+map_panel()
+
+
 # ---------------- 結果 ----------------
+def life_card(life: dict) -> None:
+    kind = life["kind"]
+    if kind == "district":
+        st.markdown("**生活機能**　<span style='color:#854F0B'>行政區概估</span>", unsafe_allow_html=True)
+        st.caption("典型位置無法代表整區的生活機能，因此不顯示店數與距離。請改用「地圖點選」或「路段」。")
+        return
+    fmt = lambda v: f"{v:,.0f} m" if v < 3000 else "3 km 以上"  # noqa: E731
+    if kind == "road":
+        head = f"沿線優於 {life['pct'][0]}–{life['pct'][1]}% 的雙北物件"
+        dist = {k: f"{fmt(life[k][0])}–{fmt(life[k][1])}" for k in ("conv", "super", "market")}
+        note = f"依此路段 {life['n']:,} 筆成交物件的沿線範圍（P10–P90）。"
+        dl = "沿線"
+    else:
+        head = f"優於 {life['pct']}% 的雙北物件"
+        dist = {k: fmt(life[k]) for k in ("conv", "super", "market")}
+        note = "以捷運站位置估計。" if life.get("by_station") else "以搜尋點周邊 500 m 計算。"
+        dl = "最近"
+    st.markdown(f"**生活機能**　<span style='color:#3B6D11'>{head}</span>", unsafe_allow_html=True)
+    cells = [("餐飲", life["food"]), ("便利商店", f"{dl} {dist['conv']}"), ("超市", f"{dl} {dist['super']}"),
+             ("傳統市場", f"{dl} {dist['market']}"), ("藥局", life["pharm"]), ("銀行", life["bank"])]
+    html = "".join(
+        f"<div style='background:rgba(127,127,127,0.08);border-radius:6px;padding:6px 8px'>"
+        f"<div style='font-size:0.75rem;color:#888780'>{n}</div><div style='font-weight:600'>{v}</div></div>"
+        for n, v in cells)
+    st.markdown(f"<div style='display:grid;grid-template-columns:repeat(3,1fr);gap:6px'>{html}</div>",
+                unsafe_allow_html=True)
+    st.caption(note + " 餐飲（熱鬧／普通／較少）與藥局、銀行（充足／普通／較少）依雙北物件百分位分級：≥ 70%、30–70%、< 30%。")
+
+
 left, right = st.columns([3, 2], gap="large")
 with left:
     st.subheader("合理租金")
@@ -103,7 +311,7 @@ with left:
     m1.metric("模型估計（元／月）", f"{res.predicted:,.0f}")
     m2.metric("合理下限（元／月）", f"{res.low:,.0f}")
     m3.metric("合理上限（元／月）", f"{res.high:,.0f}")
-    cov = rc.test_metrics.get("coverage", 0.80)
+    cov = tm.get("coverage", 0.80)
     st.caption(f"合理區間：條件與區位相近的物件中，約 80% 的成交租金落在這個範圍（2026Q3 測試集實際覆蓋 {cov:.1%}）。")
 
     if res.verdict:
@@ -114,7 +322,6 @@ with left:
             f"<div style='font-size:1.6rem;font-weight:700;color:{color}'>{res.verdict}</div>"
             f"<div>開價 NT$ {asking:,.0f}，{desc}；比模型估計{'高' if res.gap > 0 else '低'} "
             f"{abs(res.gap):.0%}。</div></div>", unsafe_allow_html=True)
-        # 區間位置示意
         lo, hi = min(res.low, asking) * 0.85, max(res.high, asking) * 1.15
         pos = lambda v: (v - lo) / (hi - lo) * 100  # noqa: E731
         st.markdown(
@@ -129,40 +336,54 @@ with left:
             <div style='position:absolute;top:-10px;left:{pos(asking):.1f}%;transform:translateX(-50%);font-size:0.75rem;color:{color};font-weight:700'>開價</div>
             </div>""", unsafe_allow_html=True)
     else:
-        st.info("在左側輸入開價，就能判斷偏貴、合理或划算。")
+        st.info("在側欄「租約」輸入開價，就能判斷偏貴、合理或划算。")
 
     st.subheader("為什麼是這個價格？")
-    st.caption("各條件（含交通、醫療、學區空間因子）讓這間房的每坪月租，比平均物件高或低多少（SHAP 解釋，前 8 項）。")
+    st.caption("各條件（含交通、醫療、學區與生活機能空間因子）讓這間房的每坪月租，比平均物件高或低多少（SHAP 解釋，前 8 項）。"
+               "<span style='color:#eb6834'>■ 橘色＝推高租金</span>　<span style='color:#2a78d6'>■ 藍色＝壓低租金</span>",
+               unsafe_allow_html=True)
     contrib = res.contributions.head(8)
+    if service.startswith("一般"):  # 一般物件時，這一項其實是「不是社宅」讓租金較高，避免誤讀成社宅推高租金
+        contrib = contrib.rename(index={"社宅包租代管": "一般出租（非社宅）"})
     chart = pd.DataFrame({"條件": contrib.index, "影響": (contrib.values * 100).round(1)})
     chart["方向"] = chart["影響"].map(lambda v: "推高租金" if v >= 0 else "壓低租金")
     chart["標籤"] = chart["影響"].map("{:+.1f}%".format)
     order = chart["條件"].tolist()
+    # 長條外側留空間給數字標籤，窄螢幕才不會被切掉或壓到長條
+    lo_v, hi_v = min(0.0, chart["影響"].min()), max(0.0, chart["影響"].max())
+    pad = (hi_v - lo_v) * 0.3 + 1
     bars = alt.Chart(chart).mark_bar(cornerRadiusEnd=4, height=18).encode(
-        x=alt.X("影響:Q", title="對每坪月租的影響（%）"),
-        y=alt.Y("條件:N", sort=order, title=None),
+        x=alt.X("影響:Q", title="對每坪月租的影響（%）",
+                scale=alt.Scale(domain=[lo_v - pad if lo_v < 0 else 0, hi_v + pad if hi_v > 0 else 0], nice=False)),
+        y=alt.Y("條件:N", sort=order, title=None, axis=alt.Axis(labelLimit=200)),
         color=alt.Color("方向:N", scale=alt.Scale(domain=["推高租金", "壓低租金"],
                                                 range=["#eb6834", "#2a78d6"]),
-                        legend=alt.Legend(orient="top", title=None)),
+                        legend=None),  # 圖例放在說明文字，窄螢幕不會被切掉或壓到長條
         tooltip=["條件", "標籤"])
-    text = bars.mark_text(align="left", dx=4, color="#52514e").encode(
+    # 正值標籤放長條右端外側、負值放左端外側
+    text_pos = bars.transform_filter("datum['影響'] >= 0").mark_text(align="left", dx=4).encode(
+        text="標籤", color=alt.value("#52514e"))
+    text_neg = bars.transform_filter("datum['影響'] < 0").mark_text(align="right", dx=-4).encode(
         text="標籤", color=alt.value("#52514e"))
     rule = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="#a3a29c").encode(x="x:Q")
-    st.altair_chart((bars + text + rule).properties(height=300), use_container_width=True)
+    st.altair_chart((bars + text_pos + text_neg + rule).properties(height=300), width="stretch")
 
 with right:
     market = rc.market_type(city + district)
     nb = res.nearby
     st.subheader("微區位與周邊機能")
+    mrt_dist = ("搜尋點就在捷運站" if nb["mrt_walk_m"] < 30
+                else f"步行約 **{nb['mrt_walk_m']:,} m**")
     st.markdown(f"**定位點：** {nb['location_label']}　｜　**市場類型：** {market or '樣本不足，未分群'}")
     st.markdown(
-        f"- **最近捷運：** {nb['mrt_name']}（{nb['mrt_lines']}），步行約 **{nb['mrt_walk_m']:,} m**\n"
+        f"- **最近捷運：** {nb['mrt_name']}（{nb['mrt_lines']}），{mrt_dist}\n"
         f"- **最近高鐵：** 高鐵{nb['hsr_name']}站，直線約 **{nb['hsr_dist_km']} km**\n"
         f"- **最近教學醫院：** {nb['hosp_name']}（{nb['hosp_level']}），距離約 **{nb['hosp_dist_m']:,} m**\n"
         f"- **最近額滿學區：** {nb['elem_name']}（步行 {nb['elem_walk_m']:,} m）、"
         f"{nb['jh_name']}（步行 {nb['jh_walk_m']:,} m{'，✅ 學區範圍內' if nb['in_top_jh_zone'] else ''}）\n"
         f"- **最近大學：** {nb['univ_name']}（步行 {nb['univ_walk_m']:,} m）"
     )
+    life_card(res.life)
 
     st.subheader("近一年相似成交")
     comps, stats = rc.comparables(x)
@@ -174,7 +395,7 @@ with right:
         show["門牌"] = show["門牌"].str.replace(city + district, "", regex=False)
         show["附傢俱"] = show["附傢俱"].map({1: "有", 0: "無"})
         show = show[["日期", "月租金", "坪數", "屋齡", "樓層", "附傢俱", "門牌"]]
-        st.dataframe(show, hide_index=True, use_container_width=True,
+        st.dataframe(show, hide_index=True, width="stretch",
                      column_config={"月租金": st.column_config.NumberColumn(format="%d"),
                                     "坪數": st.column_config.NumberColumn(format="%.1f"),
                                     "屋齡": st.column_config.NumberColumn(format="%.0f"),
@@ -185,6 +406,11 @@ with right:
 with st.expander("使用限制"):
     st.markdown(
         "- 實價登錄只涵蓋經仲介或租賃住宅業者成交的案件，房東自租不必申報，因此行情偏向有業者經手的物件。\n"
-        "- 本工具採用 **Model B 空間強化版 XGBoost**（納入捷運／高鐵／臺鐵、醫學中心／教學醫院、額滿國中小與大專院校空間特徵），在 2026Q3 測試集之平均誤差（MAPE）已由原版 13.0% 降至 **11.7%**（R² 0.884）。\n"
+        f"- 本工具採用 **Model B ＋ 生活機能 XGBoost**（83 特徵），2026Q3 測試集平均誤差（MAPE）{tm.get('mape', 0):.1%}、"
+        f"R² {tm.get('r2', 0):.3f}；原始基準模型為 13.0%。\n"
+        "- 生活機能資料來自 OpenStreetMap（社群編輯的開放地圖），連鎖店收錄較完整，小吃攤、巷弄小店可能缺漏；"
+        "已剔除蝦皮店到店與校內合作社等非一般便利商店。\n"
+        "- 「全區典型位置」只是行政區的代表點，生活機能與交通距離僅供概估；「路段」以整條路沿線物件統計。\n"
+        "- 地圖圖層只影響顯示，不影響估價；拖曳地圖後要按「在這裡估價」才會以新位置重新計算。\n"
         "- 仍未納入室內裝潢新舊、採光通風、景觀等實價登錄中未記載的屋況條件。\n"
         "- 結果僅供看房比價參考，不構成任何租賃建議。")

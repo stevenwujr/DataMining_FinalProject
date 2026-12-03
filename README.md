@@ -13,7 +13,9 @@ Data Mining 期末專題（第 2 組：吳承軒、葉承翰、周妤、巫佳�
 | 3. 哪些物件偏離行情 | 模型殘差 robust z＋Isolation Forest＋同路段行情 | 明顯偏貴 697 筆、明顯划算 2,558 筆；偏貴多與面積登錄、租金含費用有關，划算集中在社宅 |
 | 4. 雙北租屋市場類型 | K-means（Ward 階層式分群驗證） | 高租金蛋黃區、都會蛋白區、平價通勤區、低租金郊區四類 |
 
-另附**租金合理性檢查工具（Streamlit）**：支援依「路段／鄰近捷運站／全區典型位置」即時計算周邊捷運、高鐵、教學醫院與額滿學區空間特徵，輸出合理租金區間、偏貴／合理／划算判斷、周邊機能摘要、SHAP 漲跌原因與近一年相似成交。
+延伸加入 OpenStreetMap 生活機能特徵（餐飲、便利商店、超市、市場、藥局、銀行，共 17 項）後，XGBoost 2026Q3 測試集 **MAPE 降為 11.38%、R² 0.8908、80% 區間覆蓋 81.0%**，季度滾動驗證每一季誤差都下降，因此作為 app 使用的模型（詳見 `change.md` 第六節）。
+
+另附**租金合理性檢查工具（Streamlit）**：附全寬互動地圖（可收合圖層選單、拖曳瀏覽、「在這裡估價」、搜尋紀錄），支援依「地圖點選／路段／鄰近捷運站／全區典型位置」即時計算周邊捷運、高鐵、教學醫院與額滿學區空間特徵，輸出合理租金區間、偏貴／合理／划算判斷、周邊機能與生活機能摘要、SHAP 漲跌原因與近一年相似成交。
 
 ---
 
@@ -130,25 +132,33 @@ python src/plot_quarterly_scatter.py  # 季度每坪／總月租散佈圖（eda_
 python src/model_spatiotemporal.py # 五步驟時空模型與消融實驗
 python src/model_multimodal.py     # 人口遷徙與總經多模態實驗
 
-# 3. 啟動升級版租金合理性檢查工具（使用 Model B）
+# 3. 生活機能（OpenStreetMap）特徵與 app 使用的最終模型
+python src/life_features.py        # 下載並清理 OSM 點位、計算 17 項生活機能特徵 → rentals_life_features.csv
+python src/model_life.py           # Model B vs. B＋生活機能比較實驗 → reports/model_life_results.txt
+python src/train_model_life.py     # 訓練 app 模型 → models/xgb_rent_model_life.joblib、road_life_stats.csv
+
+# 4. 啟動租金合理性檢查工具（使用 Model B ＋ 生活機能）
 python -m streamlit run app.py
 ```
 
-repo 已附上處理後資料（`data/processed/`）與訓練好的最終模型（`models/xgb_rent_model_b.joblib` 及原始基準 `models/xgb_rent.joblib`），clone 後安裝套件即可直接執行 `python -m streamlit run app.py`。原始資料約 100 MB 未放進 repo，需要時用 `python src/download_data.py` 下載。
+repo 已附上處理後資料（`data/processed/`）與訓練好的模型（app 使用的 `models/xgb_rent_model_life.joblib`、`models/xgb_rent_model_b.joblib` 及原始基準 `models/xgb_rent.joblib`），clone 後安裝套件即可直接執行 `python -m streamlit run app.py`。原始資料約 100 MB 未放進 repo，需要時用 `python src/download_data.py` 下載。
 
 ---
 
 ## 資料夾與主要檔案
 
-- `app.py`：Streamlit 租金合理性檢查介面（支援微區位選擇、周邊機能摘要、SHAP 解釋與相似成交）
+- `app.py`：Streamlit 租金合理性檢查介面（互動地圖、微區位選擇、周邊機能與生活機能摘要、SHAP 解釋與相似成交）
 - `src/`：各步驟程式
-  - `rent_checker.py`：Model B 即時空間特徵計算與預測邏輯
+  - `rent_checker.py`：即時空間與生活機能特徵計算、定位與預測邏輯
+  - `map_ui.py`：app 地圖元件（可收合圖層選單、畫面中心圖釘）
+  - `life_features.py`、`model_life.py`、`train_model_life.py`：生活機能特徵、比較實驗與 app 模型訓練
   - `spatial_features.py`、`train_model_b.py`、`model_spatial.py`、`model_spatiotemporal.py`、`model_multimodal.py`、`plot_quarterly_scatter.py`：空間特徵工程與五階段延伸實驗腳本
 - `data/processed/`：清理後資料與外部圖資
-  - `rentals_clean.csv`、`rentals_geocoded.csv`、`rentals_features.csv`、`rentals_features_multimodal.csv`、`road_coords.csv`
+  - `rentals_clean.csv`、`rentals_geocoded.csv`、`rentals_features.csv`、`rentals_features_multimodal.csv`、`road_coords.csv`、`rentals_life_features.csv`、`road_life_stats.csv`
+  - `taipei_newtaipei_life_pois.csv`（OpenStreetMap 生活機能點位）
   - `taipei_newtaipei_transit_stations.csv`、`taipei_newtaipei_hospitals.csv`、`taipei_newtaipei_schools.csv`
   - `taipei_newtaipei_population_migration.csv`、`taipei_newtaipei_macro_indicators.csv`、`taipei_newtaipei_pop_macro_integrated.csv`
-- `models/`：`xgb_rent_model_b.joblib`（最終部署模型）、`xgb_rent.joblib`（原始基準模型）
+- `models/`：`xgb_rent_model_life.joblib`（app 使用，Model B ＋ 生活機能）、`xgb_rent_model_b.joblib`（Model B）、`xgb_rent.joblib`（原始基準模型）
 - `reports/figures/`：所有 EDA、空間特徵、時序與多模態實驗圖表
 - `reports/*.txt`：各步驟與各實驗的完整數字摘要；`reports/anomaly_review_sample.csv` 為人工抽查樣本
 - `change.md`：獨立版實驗紀錄與最終模型選型說明
@@ -164,4 +174,6 @@ repo 已附上處理後資料（`data/processed/`）與訓練好的最終模型�
 - 內政部戶政司／臺北市政府民政局：各行政區月度人口與遷徙統計
 - 中央銀行／行政院主計總處：五大銀行新承做房貸利率、各縣市薪資與房租指數統計
 
-皆採政府資料開放授權條款－第 1 版。
+- [OpenStreetMap](https://www.openstreetmap.org/)（Overpass API）：生活機能點位與 app 地圖底圖
+
+政府資料皆採政府資料開放授權條款－第 1 版；OpenStreetMap 資料採 ODbL 授權（© OpenStreetMap contributors）。
