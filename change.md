@@ -129,3 +129,69 @@
 | **定位與特徵工程後租賃資料** | `data/processed/rentals_geocoded.csv`、`rentals_features.csv`、`rentals_features_multimodal.csv` |
 | **特徵工程與模型腳本** | `src/spatial_features.py`、`src/model_spatial.py`、`src/plot_quarterly_scatter.py`、`src/model_spatiotemporal.py`、`src/model_multimodal.py` |
 | **實驗報告與視覺化圖表** | `reports/model_spatial_results.txt`、`model_spatiotemporal_results.txt`、`model_multimodal_results.txt`；`reports/figures/spatial_*.png`、`eda_09_*.png`、`eda_10_*.png`、`spatiotemporal_*.png`、`multimodal_*.png` |
+
+---
+
+## 六、 延伸實驗：生活機能特徵（OpenStreetMap）與 app 地圖介面
+
+### 1. 資料與特徵
+- **資料來源：** OpenStreetMap（Overpass API）雙北生活機能點位：便利商店、超市、傳統市場、餐飲、藥局、銀行。
+- **清理：** 剔除名稱或品牌含「蝦皮」（店到店取貨點）、「合作社」、「福利社」的便利商店類點位，共 470 筆。剔除後便利商店剩 4,845 筆。
+- **特徵（17 項，前綴 `life_`）：** 在 TWD97 公尺座標下用 cKDTree 計算以下特徵。
+  - 各類 300 m／500 m 內點位數；
+  - 最近便利商店／超市／市場的距離；
+  - 500 m 內業態多樣性；
+  - 綜合分數 `life_score_500m`。
+
+### 2. 實驗結果（`src/model_life.py` → `reports/model_life_results.txt`）
+
+| 模型 | 2026Q3 測試集（XGBoost） | 2026Q3 測試集（RF） | 季度滾動驗證（XGBoost） |
+| :--- | :---: | :---: | :---: |
+| Model B（66 特徵） | MAPE 11.61%｜R² 0.8871 | MAPE 10.79% | MAPE 12.31%｜R² 0.8891 |
+| B ＋ 生活機能精簡（5 特徵） | MAPE 11.50%｜R² 0.8883 | MAPE 10.57% | MAPE 12.07%｜R² 0.8919 |
+| **B ＋ 生活機能完整（17 特徵，共 83 特徵）** | **MAPE 11.38%｜R² 0.8908** | **MAPE 10.44%** | **MAPE 11.91%｜R² 0.8944** |
+
+- 四個驗證季度中，加入生活機能後**每一季**的誤差都下降。
+- SHAP：生活機能特徵合計平均影響 ±3.58%；`life_food_500m`（500 m 內餐飲數）在 132 個展開後特徵中排名第 7。
+- 註：Model B 這一欄是本次以同一份程式重跑的數字，和第一節表格略有差異（11.61% vs. 11.70%），原因是隨機性與訓練流程不同。
+
+### 3. app 使用的最終模型（`src/train_model_life.py`）
+- `models/xgb_rent_model_life.joblib` 的內容：
+  - XGBoost（83 特徵）；
+  - 依出租型態分組的 80% 合理區間分位數（5-fold OOF）；
+  - 生活機能百分位參考分布。
+- 2026Q3 測試集：MAE 2,298 元｜MAPE 11.38%｜R² 0.8908｜80% 區間覆蓋 81.0%。
+- `data/processed/road_life_stats.csv`：2,821 條路段沿線成交物件的生活機能統計（中位數與 P10／P90）。
+- 原本的 `train_model_b.py` 與 `xgb_rent_model_b.joblib` 沒有更動。
+
+### 4. app 介面更新（`app.py`、`src/map_ui.py`、`src/rent_checker.py`）
+- **全寬互動地圖（folium）**
+  - 紅色搜尋點與 300／500 m 範圍圈、捷運站，路段模式另外標出沿線成交物件。
+  - 右上角有可收合的「圖層與範圍」選單：整個選單、圖層區、範圍區都能收合。
+  - 選單可開關餐飲、便利商店、超市／市場、藥局、銀行、捷運站圖層，並切換 300／500 m 範圍，設定會記在瀏覽器。
+- **拖曳地圖不會重新估價**
+  - 拖曳時只更新畫面中心周邊的生活機能點位，並在畫面中央顯示灰色圖釘與範圍圈，提示目前不是搜尋點。
+  - 側欄有「回到搜尋點」和「在這裡估價」兩個按鈕。後者以畫面中心重新估價，縣市與行政區由附近 1.5 km 內的成交物件反查；附近沒有資料時會顯示提示，不估價。
+- **搜尋紀錄：** 記錄最近 5 次搜尋點的座標，可點選還原。
+- **定位方式：** 新增「地圖點選」，原本的路段、捷運站、全區典型位置都保留。
+- **生活機能卡片：** 依定位方式呈現不同精度。
+  - 路段：顯示整條路沿線的範圍（P10–P90）與百分位區間；
+  - 捷運站與地圖點選：顯示單點數值；
+  - 全區典型位置：只顯示概估說明，不顯示店數。
+  - 為了避免 OSM 店數不完整造成誤導，餐飲與藥局、銀行改用「熱鬧（充足）／普通／較少」等級表示，不直接顯示店數。
+- **SHAP：** 新增「生活機能」群組；一般物件的「社宅包租代管」一項改標為「一般出租（非社宅）」，避免誤讀。
+- **操作細節：**
+  - 地圖要先點一下才能用滾輪縮放，避免捲動頁面時誤縮放；
+  - 地圖下方也有「在這裡估價」和「回到搜尋點」，手機不用開側欄；
+  - 手機上圖層選單預設收合；
+  - 只切換定位方式不會記入搜尋紀錄，紀錄中以 📍 標示目前的搜尋點。
+- **使用限制說明：** 補充 OSM 資料完整度，以及圖層只影響顯示、不影響估價。
+
+### 5. 本次新增或修改的檔案
+
+| 類別 | 檔案路徑 |
+| :--- | :--- |
+| **新增腳本** | `src/life_features.py`（下載與清理 OSM 點位、計算特徵）、`src/model_life.py`（比較實驗）、`src/train_model_life.py`（最終模型）、`src/map_ui.py`（地圖元件） |
+| **修改** | `app.py`、`src/rent_checker.py`、`requirements.txt`（新增 folium、streamlit-folium、branca） |
+| **資料與模型** | `data/processed/taipei_newtaipei_life_pois.csv`、`rentals_life_features.csv`、`road_life_stats.csv`；`models/xgb_rent_model_life.joblib` |
+| **報告** | `reports/model_life_results.txt` |

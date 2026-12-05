@@ -11,3 +11,6 @@ geopandas==1.2.0
 pyarrow==26.0.1
 streamlit==1.67.0
 altair==6.3.0
+folium==1.0.0
+streamlit-folium==0.28.1
+branca==0.8.2
