@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,6 +36,24 @@ ROADS = PROC / "road_coords.csv"
 ROAD_LIFE = PROC / "road_life_stats.csv"
 GEOCODED = PROC / "rentals_geocoded.csv"
 LOCATE_MAX_M = 1500.0  # 地圖點選位置離最近成交物件超過此距離，視為沒有租屋資料
+
+# 捷運站選單
+MRT_RANK_RADIUS_M = 500.0    # 以車站周邊此範圍內的成交筆數排序（常用的站排前面）
+MRT_NEARBY_EDGE_M = 250.0    # 隔壁區的站離本區成交物件在此距離內，也列為「鄰近」
+MRT_NEARBY_FALLBACK_N = 5    # 區內沒有站時，改列最近的幾站
+MRT_LINE_ORDER = ["淡水信義線", "新北投支線", "松山新店線", "小碧潭支線", "中和新蘆線", "板南線", "文湖線",
+                  "環狀線", "三鶯線", "安坑輕軌", "淡海輕軌綠山線", "淡海輕軌藍海線", "桃園機場捷運"]
+MRT_LINE_CODE = {"淡水信義線": "R", "新北投支線": "R", "松山新店線": "G", "小碧潭支線": "G",
+                 "中和新蘆線": "O", "板南線": "BL", "文湖線": "BR", "環狀線": "Y", "三鶯線": "LB",
+                 "安坑輕軌": "K", "淡海輕軌綠山線": "V", "淡海輕軌藍海線": "V", "桃園機場捷運": "A"}
+MRT_LINE_SHORT = {"淡海輕軌綠山線": "淡海綠山", "淡海輕軌藍海線": "淡海藍海", "桃園機場捷運": "機場捷運"}
+
+
+def short_line(line: str) -> str:
+    """選單用的短路線名：淡水信義線 → 淡水信義；支線保留全名。"""
+    if line in MRT_LINE_SHORT:
+        return MRT_LINE_SHORT[line]
+    return line[:-1] if line.endswith("線") and not line.endswith("支線") else line
 
 LIFE_GROUP = "生活機能（餐飲／超商／超市…）"
 ENOUGH = ("充足", "普通", "較少")
@@ -163,6 +182,7 @@ class RentChecker:
         self.geo = geo
         self.geo_admin = geo[["縣市", "鄉鎮市區"]].to_numpy()
         self.tree_geo = cKDTree(geo[["x_3826", "y_3826"]].to_numpy(float))
+        self._init_mrt_menu()
 
     # ---------- 選單選項 ----------
     def districts(self, city: str) -> list[str]:
@@ -173,11 +193,75 @@ class RentChecker:
         sub = self.road_df[(self.road_df["縣市"] == city) & (self.road_df["鄉鎮市區"] == district)]
         return sub["路段"].tolist()
 
-    def mrt_stations(self, city: str, district: str) -> list[str]:
-        sub = self.mrt[(self.mrt["city"] == city) & (self.mrt["district"] == district)]
-        if len(sub) == 0:
-            sub = self.mrt[self.mrt["city"] == city]
-        return [f"{r['station_name']}（{r['lines']}）" for _, r in sub.iterrows()]
+    # ---------- 捷運站選單 ----------
+    # 選項值一律用「縣市|站名」當作車站代號，跨區、跨縣市選站時才找得到正確位置
+    def _init_mrt_menu(self) -> None:
+        """同名站合併為一筆（台北車站、板橋…），並計算周邊 500 m 成交筆數供排序。"""
+        n500 = self.tree_geo.query_ball_point(self.mrt_xy, MRT_RANK_RADIUS_M, return_length=True)
+        rows = []
+        for (city, name), s in self.mrt.assign(n500=n500).groupby(["city", "station_name"], sort=False):
+            lines: list[str] = []
+            for ls in s["lines"]:
+                lines += [x for x in ls.split(";") if x not in lines]
+            i = s.index[0]  # 位置沿用第一筆，與舊版估價位置一致
+            rows.append({"key": f"{city}|{name}", "city": city, "district": s["district"].iloc[0],
+                         "name": name, "lines": lines, "codes": s["station_codes"].str.cat(sep=";").split(";"),
+                         "x": float(self.mrt_xy[i, 0]), "y": float(self.mrt_xy[i, 1]),
+                         "n500": int(s["n500"].max())})
+        self.stations = pd.DataFrame(rows).set_index("key", drop=False)
+        present = {ln for ls in self.stations["lines"] for ln in ls}
+        self.mrt_line_names = [ln for ln in MRT_LINE_ORDER if ln in present]
+
+    def station_key(self, value: str | None) -> str | None:
+        """把選單值轉回車站代號：Streamlit 回呼裡拿到的可能是顯示文字（站名（路線）· 區），站名在雙北不重複。"""
+        if not value:
+            return None
+        if value in self.stations.index:
+            return value
+        name = value.split("|")[-1].split("（")[0].split(" · ")[0].strip()
+        hit = self.stations.index[self.stations["name"] == name]
+        return hit[0] if len(hit) else None
+
+    def station_label(self, key: str, city: str | None = None, with_lines: bool = True) -> str:
+        """選單顯示文字：站名（路線）· 所在區，區名一律顯示；車站在其他縣市時再加註縣市。"""
+        r = self.stations.loc[key]
+        text = r["name"]
+        if with_lines:
+            text += f"（{'、'.join(short_line(x) for x in r['lines'])}）"
+        text += ("· " if with_lines else " · ") + r["district"]
+        if city is not None and r["city"] != city:
+            text += f"（{r['city']}）"
+        return text
+
+    def mrt_nearby(self, city: str, district: str) -> list[str]:
+        """行政區內的站＋隔壁區但離本區成交物件很近的站，依周邊成交量排序；區內沒有站時列最近 5 站。"""
+        st = self.stations
+        pts = self.geo.loc[(self.geo["縣市"] == city) & (self.geo["鄉鎮市區"] == district), ["x_3826", "y_3826"]]
+        inside = (st["city"] == city) & (st["district"] == district)
+        if len(pts) == 0:
+            return st[inside].sort_values("n500", ascending=False).index.tolist()
+        d, _ = cKDTree(pts.to_numpy(float)).query(st[["x", "y"]].to_numpy(float))
+        keep = inside.to_numpy() | (d < MRT_NEARBY_EDGE_M)
+        sub = st[keep] if keep.any() else st.iloc[np.argsort(d)[:MRT_NEARBY_FALLBACK_N]]
+        return sub.sort_values("n500", ascending=False).index.tolist()
+
+    def mrt_line(self, line: str) -> list[str]:
+        """某條路線的車站，依停靠順序（車站代碼）排列。"""
+        prefix = MRT_LINE_CODE[line]
+        out = []
+        for key, r in self.stations.iterrows():
+            if line not in r["lines"]:
+                continue
+            for c in r["codes"]:
+                m = re.fullmatch(rf"{prefix}(\d+)([A-Z]?)", c)  # 支線站代碼如 R22A、G03A
+                if m:
+                    out.append(((int(m.group(1)), m.group(2)), key))
+                    break
+        return [k for _, k in sorted(out)]
+
+    def mrt_all(self) -> list[str]:
+        """全部車站（每站一次），常用的站排前面。"""
+        return self.stations.sort_values("n500", ascending=False).index.tolist()
 
     def resolve_location(
         self, city: str, district: str, mode: str, selection: str | None = None
@@ -196,13 +280,14 @@ class RentChecker:
                         "label": f"{city}{district}{selection}", "mode": "路段", "road": selection}
 
         if mode in ("鄰近捷運站", "捷運站") and selection:
-            st_name = selection.split("（")[0]
-            sub = self.mrt[(self.mrt["city"] == city) & (self.mrt["station_name"] == st_name)]
+            # 選項值為「縣市|站名」；也接受舊格式「站名（路線）」（以目前縣市查找）
+            st_city, st_name = selection.split("|", 1) if "|" in selection else (city, selection.split("（")[0])
+            sub = self.mrt[(self.mrt["city"] == st_city) & (self.mrt["station_name"] == st_name)]
             if len(sub):
                 idx = sub.index[0]
                 return {"x_3826": float(self.mrt_xy[idx, 0]), "y_3826": float(self.mrt_xy[idx, 1]),
                         "lat": float(self.mrt.at[idx, "lat"]), "lon": float(self.mrt.at[idx, "lon"]),
-                        "label": f"捷運{st_name}站周邊", "mode": "捷運站"}
+                        "label": f"捷運{st_name}站周邊", "mode": "捷運站", "station": f"{st_city}|{st_name}"}
 
         pt = self.dist_coords.get((city, district)) or {"x_3826": 304000.0, "y_3826": 2770000.0,
                                                         "lon": 121.54, "lat": 25.04}
