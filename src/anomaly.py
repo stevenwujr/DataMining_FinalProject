@@ -1,4 +1,4 @@
-"""異常偵測：找出明顯偏離行情的租賃案件（研究問題 3＋老師回饋）。
+"""異常偵測：找出明顯偏離行情的租賃案件（研究問題 3＋期中回饋）。
 
 用法（在專案根目錄，先跑 preprocess → model）：
     python src/anomaly.py
@@ -6,7 +6,7 @@
 兩種「行情」基準並用：
   A. 模型殘差：實際租金 vs XGBoost 依物件條件預測的租金（已控制坪數、屋齡、社宅等）。
      依出租型態算 robust z 分數（中位數／MAD），|z| ≥ 3 視為明顯偏離。
-  B. 同地段行情（老師的建議）：同一路段、同出租型態的每坪月租中位數；
+  B. 同地段行情（期中回饋建議）：同一路段、同出租型態的每坪月租中位數；
      路段樣本不足時退回同行政區。只看地段，不控制物件條件。
 再用 Isolation Forest 綜合多個面向（殘差、地段偏離、坪數、屋齡、租期…）找「組合怪異」的案件。
 
@@ -150,7 +150,7 @@ def main() -> None:
     ])
     sample.insert(0, "人工判斷（資料錯誤／真實偏離／不確定）", "")
     sample.to_csv(SAMPLE, index=False, encoding="utf-8-sig")
-    say(f"\n已輸出：{OUT.relative_to(ROOT)}、{SAMPLE.relative_to(ROOT)}（50 筆待人工抽查）")
+    say(f"\n已輸出：{OUT.relative_to(ROOT).as_posix()}、{SAMPLE.relative_to(ROOT).as_posix()}（50 筆待人工抽查）")
     REPORT.write_text("\n".join(log), encoding="utf-8")
 
 
@@ -179,7 +179,7 @@ def report(df: pd.DataFrame, reasons: dict) -> None:
         " → 大多數「看起來偏離地段行情」的案件，其實可由坪數、屋齡、社宅等條件解釋")
     say(f"  地段偏離與模型殘差的相關：{df['地段偏離'].corr(df['殘差比'], method='spearman'):.2f}")
 
-    say("\n== 同地段租金浮動（老師問題 1）：同路段同型態、樣本 ≥ 20 的路段 ==")
+    say("\n== 同地段租金浮動：同路段同型態、樣本 ≥ 20 的路段 ==")
     g = df[df["行情基準"] == "同路段"].groupby(["地段鍵", "出租型態"])["每坪月租"]
     disp = pd.DataFrame({"筆數": g.size(), "中位數": g.median(),
                          "P90/P10": g.quantile(0.9) / g.quantile(0.1)})

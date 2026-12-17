@@ -18,7 +18,7 @@
   其中模型認為合理（|z| < 3.0）的比例：85.5% → 大多數「看起來偏離地段行情」的案件，其實可由坪數、屋齡、社宅等條件解釋
   地段偏離與模型殘差的相關：0.53
 
-== 同地段租金浮動（老師問題 1）：同路段同型態、樣本 ≥ 20 的路段 ==
+== 同地段租金浮動：同路段同型態、樣本 ≥ 20 的路段 ==
   路段數 1,488；同路段內 P90/P10 倍數中位數 1.88 倍
   浮動最大的 10 個路段：
                       筆數     中位數  P90/P10
@@ -133,4 +133,4 @@
 [圖] reports/figures/anomaly_02_scatter.png
 [圖] reports/figures/anomaly_03_reasons.png
 
-已輸出：data\processed\anomalies.csv、reports\anomaly_review_sample.csv（50 筆待人工抽查）
+已輸出：data/processed/anomalies.csv、reports/anomaly_review_sample.csv（50 筆待人工抽查）

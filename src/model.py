@@ -220,7 +220,7 @@ def main() -> None:
         out[c] = out[c].round(0)
     out["殘差比"] = out["殘差比"].round(4)
     out.to_csv(PRED, index=False, encoding="utf-8-sig")
-    say(f"\n已輸出每筆預測：{PRED.relative_to(ROOT)}")
+    say(f"\n已輸出每筆預測：{PRED.relative_to(ROOT).as_posix()}")
 
     # ---------- 最終模型：全部可用資料重訓 ----------
     final = make_models()[best]

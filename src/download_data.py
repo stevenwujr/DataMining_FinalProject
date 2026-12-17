@@ -24,9 +24,9 @@ BOUNDARY_URL = ("https://maps.nlsc.gov.tw/download/"
 
 def fetch(url: str, dest: Path) -> None:
     if dest.exists() and dest.stat().st_size > 0:
-        print(f"已存在，略過：{dest.relative_to(ROOT)}")
+        print(f"已存在，略過：{dest.relative_to(ROOT).as_posix()}")
         return
-    print(f"下載：{dest.relative_to(ROOT)}")
+    print(f"下載：{dest.relative_to(ROOT).as_posix()}")
     urllib.request.urlretrieve(url, dest)
 
 

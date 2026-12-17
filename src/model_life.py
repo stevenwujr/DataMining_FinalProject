@@ -145,7 +145,7 @@ def main() -> None:
 
     log(f"\n總耗時 {time.time() - t0:.0f}s")
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"[OK] Saved {OUT.relative_to(ROOT)}")
+    print(f"[OK] Saved {OUT.relative_to(ROOT).as_posix()}")
 
 
 if __name__ == "__main__":

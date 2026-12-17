@@ -1,7 +1,7 @@
 """多模態特徵工程與模型比較（Model B 空間模型 ＋ 人口遷徙模組 ＋ 總經模組）。
 
 測試 5 組對照（均同時評估 Random Forest 與 XGBoost，含 4-Fold 季度滾動驗證與 2026Q3 測試集）：
-  B.  Model B（昨日空間模型：原始 + 交通/醫療/學區 + 領域交互）
+  B.  Model B（空間模型：原始 + 交通/醫療/學區 + 領域交互）
   M1. Model B + 人口與遷徙特徵（嚴格滯後 1 個月，避免當月洩漏）
   M2. Model B + 總經特徵（房貸利率、房租指數、雙北薪資，滯後 1 個月）
   M3. Model B + 完整多模態（人口遷徙 + 總經特徵）
@@ -136,7 +136,7 @@ def build_multimodal_dataset() -> pd.DataFrame:
     # 儲存完整多模態建模資料集
     out_csv = PROC / "rentals_features_multimodal.csv"
     df.to_csv(out_csv, index=False, encoding="utf-8-sig")
-    say(f"已輸出完整多模態特徵資料集：{out_csv.relative_to(ROOT)}（{len(df):,} 列 × {df.shape[1]} 欄）")
+    say(f"已輸出完整多模態特徵資料集：{out_csv.relative_to(ROOT).as_posix()}（{len(df):,} 列 × {df.shape[1]} 欄）")
 
     # 建模前欄位準備
     df["行政區"] = df["縣市"] + df["鄉鎮市區"]
@@ -274,7 +274,7 @@ def main() -> None:
     df_ok = df[df["極端每坪月租"] == 0].reset_index(drop=True)
 
     plans = [
-        ("B. 空間模型(昨日基準)", BASE_NUM + POI_NUM, False),
+        ("B. 空間模型(基準)", BASE_NUM + POI_NUM, False),
         ("M1. +人口與遷徙", BASE_NUM + POI_NUM + DEMO_NUM, False),
         ("M2. +總經指標(直接)", BASE_NUM + POI_NUM + MACRO_NUM, False),
         ("M3. +完整多模態(直接)", BASE_NUM + POI_NUM + DEMO_NUM + MACRO_NUM, False),
@@ -331,7 +331,7 @@ def main() -> None:
         shap_multimodal(m3_xgb_pipe, te_f[CAT_COLS + BASE_NUM + POI_NUM + DEMO_NUM + MACRO_NUM])
 
     REPORT.write_text("\n".join(log), encoding="utf-8")
-    say(f"\n已輸出完整報告：{REPORT.relative_to(ROOT)}")
+    say(f"\n已輸出完整報告：{REPORT.relative_to(ROOT).as_posix()}")
 
 
 if __name__ == "__main__":

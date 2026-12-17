@@ -370,7 +370,12 @@ class RentChecker:
     def market_type(self, district: str) -> str | None:
         if district in self.clusters.index:
             r = self.clusters.loc[district]
-            return None if r["群"] == 0 else str(r["市場類型"])
+            if r["群"] != 0:
+                return str(r["市場類型"])
+            reason = r.get("未分群原因")
+            if isinstance(reason, str) and reason:
+                reason = reason.replace("筆數 < 100", "成交不足 100 筆")
+                return f"未分群（{reason}）"  # 例如瑞芳：缺少套房成交
         return None
 
     # ---------- 空間特徵計算 ----------
