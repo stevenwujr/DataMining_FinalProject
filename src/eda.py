@@ -33,7 +33,8 @@ DIVERGING = LinearSegmentedColormap.from_list("div", [ORANGE, "#efeeea", BLUE])
 SEQ_BLUE = LinearSegmentedColormap.from_list("seq", ["#eef4fc", BLUE, "#0d3a73"])
 
 plt.rcParams.update({
-    "font.family": ["Microsoft JhengHei", "sans-serif"],
+    # Windows 用微軟正黑體；macOS 沒有，依序改用蘋方、黑體（避免中文變方塊）
+    "font.family": ["Microsoft JhengHei", "PingFang TC", "Heiti TC", "sans-serif"],
     "axes.unicode_minus": False,
     "figure.facecolor": SURFACE, "axes.facecolor": SURFACE, "savefig.facecolor": SURFACE,
     "axes.edgecolor": GRID, "axes.labelcolor": INK2, "text.color": INK,

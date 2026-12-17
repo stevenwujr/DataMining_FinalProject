@@ -11,7 +11,7 @@ Data Mining 期末專題（第 2 組：吳承軒、葉承翰、周妤、巫佳�
 | 1. 哪些條件最影響租金 | SHAP | 坪數、行政區、社宅包租代管與微區位交通機能影響最大；社宅同條件每坪便宜約 24% |
 | 2. 合理租金是多少 | 線性迴歸 vs Random Forest vs XGBoost（含空間 POI 演進） | 最終 **Model B（+交通／醫療／學區＆交互，66 特徵）** 全面超越 Baseline：XGBoost 2026Q3 測試集 **MAPE 11.70%、R² 0.8844、80% 區間覆蓋 80.8%**；Random Forest **MAPE 10.80%、MAE 2,261 元** |
 | 3. 哪些物件偏離行情 | 模型殘差 robust z＋Isolation Forest＋同路段行情 | 明顯偏貴 697 筆、明顯划算 2,558 筆；偏貴多與面積登錄、租金含費用有關，划算集中在社宅 |
-| 4. 雙北租屋市場類型 | K-means（Ward 階層式分群驗證） | 高租金蛋黃區、都會蛋白區、平價通勤區、低租金郊區四類 |
+| 4. 雙北租屋市場類型 | 行政區 K-means（bootstrap 等穩健性檢查）；延伸：SHAP 區位溢價＋空間相連分群 | 行政區層級為高租金蛋黃區、都會蛋白區、平價通勤區 3 類＋三芝、萬里離群區；控制物件條件後，雙北可分成由內而外 6 個租屋次市場（區位溢價 +31% 到 −33%），30 區中有 13 區被切成 2 個以上次市場 |
 
 延伸加入 OpenStreetMap 生活機能特徵（餐飲、便利商店、超市、市場、藥局、銀行，共 17 項）後，XGBoost 2026Q3 測試集 **MAPE 降為 11.38%、R² 0.8908、80% 區間覆蓋 81.0%**，季度滾動驗證每一季誤差都下降，因此作為 app 使用的模型（詳見 `change.md` 第六節）。
 
@@ -109,6 +109,47 @@ Data Mining 期末專題（第 2 組：吳承軒、葉承翰、周妤、巫佳�
 
 ---
 
+## 租屋市場分群
+
+### 行政區分群（`src/cluster.py` → `reports/cluster_results.txt`）
+
+每個行政區彙整 8 個特徵（整戶／套房每坪月租、屋齡、坪數、套房比例、社宅比例、電梯與傢俱比例），標準化後用 K-means 分群。
+
+- **選 k：** Elbow 轉折點是 k=4。其中第 4 群只有三芝、萬里 2 區，所以結果寫成「3 種市場類型＋離群區」：
+  - 高租金蛋黃區：北市核心 6 區
+  - 都會蛋白區：北市外圍＋三重、永和、中和、板橋，共 10 區
+  - 平價通勤區：新北 14 區
+- **未分群：** 烏來、石碇、石門、金山成交不足 100 筆；瑞芳沒有套房成交，無法計算套房租金。
+- **穩健性檢查：**
+  - 拿掉離群區重跑，3 種類型完全不變（ARI 1.00）；
+  - 拿掉兩個租金特徵、只看屋況與市場結構，仍分出幾乎相同的結果（ARI 0.93），分群不只是在排租金高低；
+  - 各區內重抽成交資料 200 次，一致性平均 0.96，只有新莊區位於兩群交界。
+- **限制：** 只有 32 個行政區當樣本。整份資料 68.6% 是社宅包租代管，「社宅比例」主要反映北市和新北的差異。
+
+### 延伸：控制物件條件後的租屋次市場（`src/cluster_submarket.py` → `reports/cluster_submarket_results.txt`）
+
+行政區分群會混到物件組成（某區每坪租金高，可能只是套房多）。這裡改問「同樣的房子，放在哪裡會比較貴」：
+
+1. 用 app 模型的 SHAP，把每筆成交的「行政區＋交通／醫療／學區＋生活機能」貢獻加總，得到**區位溢價**；
+2. 彙整到 1 km 網格，保留成交 ≥ 30 筆的格子（352 格，涵蓋 98.5% 的案件）；
+3. 用**空間相連分群**（相鄰格子才能合併的 Ward 分群）劃出租屋次市場。
+
+| 次市場 | 主要區域 | 區位溢價 |
+| :--- | :--- | ---: |
+| 1 | 北市核心：中山、大安、信義、大同、松山 | +31% |
+| 2 | 內環：三重、永和、萬華、文山，以及板橋、新店、內湖的一部分 | +10% |
+| 3 | 外環：中和、板橋、新莊、蘆洲、土城 | 0% |
+| 4 | 汐止 | −10% |
+| 5 | 新北西南外圍：三峽、五股、鶯歌、樹林、泰山 | −17% |
+| 6 | 淡水、八里 | −33% |
+
+- **同一行政區內差異很大：** 區內最貴與最便宜的格子，區位溢價平均差 19 個百分點（士林 49、北投 39、新店 34）。微區位部分的變異是行政區本身的 4 倍。
+- **次市場比行政區更能描述地段差異：** 同樣 3 群時，次市場可解釋 83.5% 的區位溢價差異，行政區分群只有 70.6%；6 個次市場（93.0%）已超過直接用 30 個行政區（91.0%）。
+- **行政區界線會切開市場：** 30 區中有 13 區橫跨 2 個以上次市場，例如士林一半屬於北市核心、一半屬於內環。
+- **限制：** 換成 500 m 或 2 km 格子時，區位溢價地圖幾乎不變（r = 0.98–0.99），但次市場界線會移動（ARI 0.45–0.61），應視為近似劃分。SHAP 是以全部資料訓練的模型做的描述性拆解。
+
+---
+
 ## 重現步驟
 
 需要 Python 3.12。在專案根目錄依序執行：
@@ -136,6 +177,7 @@ python src/model_multimodal.py     # 人口遷徙與總經多模態實驗
 python src/life_features.py        # 下載並清理 OSM 點位、計算 17 項生活機能特徵 → rentals_life_features.csv
 python src/model_life.py           # Model B vs. B＋生活機能比較實驗 → reports/model_life_results.txt
 python src/train_model_life.py     # 訓練 app 模型 → models/xgb_rent_model_life.joblib、road_life_stats.csv
+python src/cluster_submarket.py    # 區位溢價與空間相連租屋次市場 → reports/cluster_submarket_results.txt
 
 # 4. 啟動租金合理性檢查工具（使用 Model B ＋ 生活機能）
 python -m streamlit run app.py
@@ -152,14 +194,16 @@ repo 已附上處理後資料（`data/processed/`）與訓練好的模型（app 
   - `rent_checker.py`：即時空間與生活機能特徵計算、定位與預測邏輯
   - `map_ui.py`：app 地圖元件（可收合圖層選單、畫面中心圖釘）
   - `life_features.py`、`model_life.py`、`train_model_life.py`：生活機能特徵、比較實驗與 app 模型訓練
+  - `cluster.py`、`cluster_submarket.py`：行政區分群（含穩健性檢查）與控制物件條件後的租屋次市場
   - `spatial_features.py`、`train_model_b.py`、`model_spatial.py`、`model_spatiotemporal.py`、`model_multimodal.py`、`plot_quarterly_scatter.py`：空間特徵工程與五階段延伸實驗腳本
 - `data/processed/`：清理後資料與外部圖資
   - `rentals_clean.csv`、`rentals_geocoded.csv`、`rentals_features.csv`、`rentals_features_multimodal.csv`、`road_coords.csv`、`rentals_life_features.csv`、`road_life_stats.csv`
   - `taipei_newtaipei_life_pois.csv`（OpenStreetMap 生活機能點位）
+  - `district_clusters.csv`（行政區分群結果，app 的「市場類型」）、`submarket_cells.csv`（1 km 網格區位溢價與次市場）
   - `taipei_newtaipei_transit_stations.csv`、`taipei_newtaipei_hospitals.csv`、`taipei_newtaipei_schools.csv`
   - `taipei_newtaipei_population_migration.csv`、`taipei_newtaipei_macro_indicators.csv`、`taipei_newtaipei_pop_macro_integrated.csv`
 - `models/`：`xgb_rent_model_life.joblib`（app 使用，Model B ＋ 生活機能）、`xgb_rent_model_b.joblib`（Model B）、`xgb_rent.joblib`（原始基準模型）
-- `reports/figures/`：所有 EDA、空間特徵、時序與多模態實驗圖表
+- `reports/figures/`：所有 EDA、空間特徵、時序、多模態實驗與分群（`cluster_*`、`submarket_*`）圖表
 - `reports/*.txt`：各步驟與各實驗的完整數字摘要；`reports/anomaly_review_sample.csv` 為人工抽查樣本
 - `change.md`：獨立版實驗紀錄與最終模型選型說明
 
