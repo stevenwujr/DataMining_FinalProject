@@ -25,6 +25,13 @@ VERDICT_STYLE = {
 }
 MODES = ["地圖點選", "路段", "捷運站", "全區典型位置"]
 HISTORY_MAX = 5
+# 網站選項 -> 模型訓練時的「租賃住宅服務」類別（「一般包租」僅 683 筆，不另列，歸入不確定）
+SERVICES = {
+    "一般（不確定就選這個）": "未填",
+    "一般轉租（向業者承租，業者再轉租給你）": "一般轉租",
+    "一般代管（向房東承租，業者代為管理）": "一般代管",
+    "社會住宅包租代管": "社會住宅代管",
+}
 
 
 @st.cache_resource
@@ -197,14 +204,15 @@ with st.sidebar:
 
     st.subheader("租約")
     service = st.selectbox(
-        "租賃住宅服務", ["一般（房東自租或一般仲介）", "社會住宅包租代管"],
-        help="社會住宅包租代管物件有政府補助，租金通常比一般行情低約兩成。")
+        "租賃住宅服務", list(SERVICES),
+        help="看合約上的出租人：是公司（業者）選「一般轉租」；是房東本人、但由業者管理選「一般代管」；"
+             "不清楚就選第一項「一般」。社會住宅包租代管物件有政府補助，租金通常比一般行情低約兩成。")
     asking = st.number_input("開價（元／月，選填）", min_value=0, max_value=500_000, value=0, step=500)
 
 x = {
     "縣市": city, "鄉鎮市區": district, "定位方式": mode, "位置選擇": selection,
     "出租型態": rent_type, "建物型態": building,
-    "租賃住宅服務": "社會住宅代管" if service.startswith("社會住宅") else "未填",
+    "租賃住宅服務": SERVICES[service],
     "坪數": ping, "屋齡": age, "樓層": floor, "總樓層數": total_floor,
     "房": rooms, "廳": halls, "衛": baths,
     "附傢俱": int(furniture), "有電梯": int(elevator), "有管理員": int(manager),
