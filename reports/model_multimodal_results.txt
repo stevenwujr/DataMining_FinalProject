@@ -1,8 +1,8 @@
-已輸出完整多模態特徵資料集：data\processed\rentals_features_multimodal.csv（114,907 列 × 108 欄）
+已輸出完整多模態特徵資料集：data/processed/rentals_features_multimodal.csv（114,907 列 × 108 欄）
 
 == 1. 4-Fold Quarterly Walk-Forward CV（2025Q3–2026Q2） ==
-  B. 空間模型(昨日基準)          | Random Forest  | WF MAE  2,459 元 | WF MAPE 11.73% | WF R² 0.8822 (43.1s)
-  B. 空間模型(昨日基準)          | XGBoost        | WF MAE  2,503 元 | WF MAPE 12.30% | WF R² 0.8894 (40.2s)
+  B. 空間模型(基準)            | Random Forest  | WF MAE  2,459 元 | WF MAPE 11.73% | WF R² 0.8822 (43.1s)
+  B. 空間模型(基準)            | XGBoost        | WF MAE  2,503 元 | WF MAPE 12.30% | WF R² 0.8894 (40.2s)
   M1. +人口與遷徙             | Random Forest  | WF MAE  2,650 元 | WF MAPE 12.85% | WF R² 0.8727 (65.8s)
   M1. +人口與遷徙             | XGBoost        | WF MAE  2,587 元 | WF MAPE 12.78% | WF R² 0.8844 (77.6s)
   M2. +總經指標(直接)          | Random Forest  | WF MAE  2,616 元 | WF MAPE 12.42% | WF R² 0.8672 (67.8s)
@@ -13,8 +13,8 @@
   M4. +人口+房租指數平減         | XGBoost        | WF MAE  2,577 元 | WF MAPE 12.80% | WF R² 0.8844 (49.9s)
 
 == 2. 2026Q3 測試集比較（Train=107,623 / Test=6,133） ==
-  B. 空間模型(昨日基準)          | Random Forest  | Test MAE  2,261 元 | Test MAPE 10.80% | Test R² 0.8817 | Bias -2.98% (21.8s)
-  B. 空間模型(昨日基準)          | XGBoost        | Test MAE  2,357 元 | Test MAPE 11.70% | Test R² 0.8844 | Bias -2.16% (11.7s)
+  B. 空間模型(基準)            | Random Forest  | Test MAE  2,261 元 | Test MAPE 10.80% | Test R² 0.8817 | Bias -2.98% (21.8s)
+  B. 空間模型(基準)            | XGBoost        | Test MAE  2,357 元 | Test MAPE 11.70% | Test R² 0.8844 | Bias -2.16% (11.7s)
   M1. +人口與遷徙             | Random Forest  | Test MAE  2,440 元 | Test MAPE 11.82% | Test R² 0.8722 | Bias -3.00% (25.6s)
   M1. +人口與遷徙             | XGBoost        | Test MAE  2,418 元 | Test MAPE 12.05% | Test R² 0.8780 | Bias -2.02% (19.1s)
   M2. +總經指標(直接)          | Random Forest  | Test MAE  2,318 元 | Test MAPE 11.16% | Test R² 0.8808 | Bias -3.26% (35.6s)

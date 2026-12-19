@@ -5,8 +5,8 @@
 4. 指數時間衰減樣本權重（18 個月半衰期）
 5. 季度滾動擴展視窗驗證（Quarterly Walk-Forward CV）＋ 2026Q3 測試集三方比較：
    - Model A：Baseline（原始 35 特徵）
-   - Model B：昨日空間模型（+ 交通/醫療/學區與交互特徵，66 特徵）
-   - Model C：今日五步驟時空模型（整合全部空間 POI + 時序五步驟）
+   - Model B：空間模型（+ 交通/醫療/學區與交互特徵，66 特徵）
+   - Model C：五步驟時空模型（整合全部空間 POI + 時序五步驟）
 
 用法（在專案根目錄）：
     python src/model_spatiotemporal.py
@@ -328,7 +328,7 @@ def plot_comparisons(test_df: pd.DataFrame, wf_df: pd.DataFrame) -> None:
     axes[0].set_ylabel("MAPE（%，越低越好）")
     axes[0].set_ylim(0, max(test_df["測試 MAPE"].max(), wf_df["WF平均MAPE"].max()) * 100 + 2.4)
     axes[1].legend(frameon=False, loc="upper right")
-    fig.suptitle("Baseline vs. 昨日空間模型 vs. 今日五步驟時空模型（Random Forest & XGBoost）", fontsize=13.5, fontweight="bold", y=1.02)
+    fig.suptitle("Baseline vs. 空間模型 vs. 五步驟時空模型（Random Forest & XGBoost）", fontsize=13.5, fontweight="bold", y=1.02)
     _save(fig, "spatiotemporal_01_compare.png")
 
 
@@ -337,8 +337,8 @@ def plot_walkforward_quarters(q_records: pd.DataFrame) -> None:
     quarters = ["2025Q3", "2025Q4", "2026Q1", "2026Q2", "2026Q3"]
     palette = {
         "A. Baseline (原始特徵)": (GRAY, "--", "o"),
-        "B. 昨日空間模型 (POI+交互)": (BLUE, "-", "s"),
-        "C. 今日五步驟時空模型": (ORANGE, "-", "^"),
+        "B. 空間模型 (POI+交互)": (BLUE, "-", "s"),
+        "C. 五步驟時空模型": (ORANGE, "-", "^"),
     }
     for ax, mdl in zip(axes, ("Random Forest", "XGBoost")):
         sub = q_records[q_records["模型"] == mdl]
@@ -368,8 +368,8 @@ def main() -> None:
 
     plans = [
         ("A. Baseline (原始特徵)", BASE_NUM, False, False),
-        ("B. 昨日空間模型 (POI+交互)", BASE_NUM + POI_NUM, False, False),
-        ("C. 今日五步驟時空模型", BASE_NUM + POI_NUM + TS_NUM, True, True),
+        ("B. 空間模型 (POI+交互)", BASE_NUM + POI_NUM, False, False),
+        ("C. 五步驟時空模型", BASE_NUM + POI_NUM + TS_NUM, True, True),
     ]
 
     # 1. Quarterly Walk-Forward CV (4 folds: 2025Q3, 2025Q4, 2026Q1, 2026Q2)
@@ -464,7 +464,7 @@ def main() -> None:
     plot_walkforward_quarters(q_df)
 
     REPORT.write_text("\n".join(log), encoding="utf-8")
-    say(f"已輸出完整報告：{REPORT.relative_to(ROOT)}")
+    say(f"已輸出完整報告：{REPORT.relative_to(ROOT).as_posix()}")
 
 
 if __name__ == "__main__":

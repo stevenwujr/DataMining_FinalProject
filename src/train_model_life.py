@@ -73,7 +73,7 @@ def main() -> None:
     p90 = g[RANGE_COLS].quantile(0.90).add_suffix("_p90")
     road_life = pd.concat([g.size().rename("筆數"), med, p10, p90], axis=1).round(2).reset_index()
     road_life.to_csv(ROAD_LIFE_OUT, index=False, encoding="utf-8-sig")
-    print(f"[OK] Saved {len(road_life):,} roads -> {ROAD_LIFE_OUT.relative_to(ROOT)}", flush=True)
+    print(f"[OK] Saved {len(road_life):,} roads -> {ROAD_LIFE_OUT.relative_to(ROOT).as_posix()}", flush=True)
 
     # 2. 訓練資料（與 train_model_b.py 相同的前處理）
     df["行政區"] = df["縣市"] + df["鄉鎮市區"]
@@ -120,7 +120,7 @@ def main() -> None:
         "model_name": "XGBoost_Model_B_Life",
         "test_metrics": {"mae": mae, "mape": mape, "r2": r2, "coverage": cov},
     }, MODEL_OUT)
-    print(f"[OK] Saved {MODEL_OUT.relative_to(ROOT)} ({len(all_ok):,} rows, {len(cols)} 特徵, "
+    print(f"[OK] Saved {MODEL_OUT.relative_to(ROOT).as_posix()} ({len(all_ok):,} rows, {len(cols)} 特徵, "
           f"{time.time() - t0:.1f}s)", flush=True)
 
 

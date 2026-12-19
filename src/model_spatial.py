@@ -320,7 +320,7 @@ def main() -> None:
     shap_analysis(fitted_full["XGBoost"], test[full_cols])
 
     REPORT.write_text("\n".join(log), encoding="utf-8")
-    say(f"\n已輸出完整報告：{REPORT.relative_to(ROOT)}")
+    say(f"\n已輸出完整報告：{REPORT.relative_to(ROOT).as_posix()}")
 
 
 if __name__ == "__main__":

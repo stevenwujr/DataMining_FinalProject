@@ -106,7 +106,7 @@ def main() -> None:
     road_tbl["lat"] = road_tbl["lat"].round(6)
     road_out = PROC / "road_coords.csv"
     road_tbl.to_csv(road_out, index=False, encoding="utf-8-sig")
-    print(f"[OK] Saved {len(road_tbl):,} roads -> {road_out.relative_to(ROOT)}", flush=True)
+    print(f"[OK] Saved {len(road_tbl):,} roads -> {road_out.relative_to(ROOT).as_posix()}", flush=True)
 
     # 2. 準備 Model B 訓練資料
     df["行政區"] = df["縣市"] + df["鄉鎮市區"]
@@ -155,7 +155,7 @@ def main() -> None:
         "model_name": "XGBoost_Model_B_Spatial",
         "test_metrics": {"mae": mae, "mape": mape, "r2": r2, "coverage": cov},
     }, out_model)
-    print(f"[OK] Saved {out_model.relative_to(ROOT)} ({len(all_ok):,} rows, {time.time() - t0:.1f}s)", flush=True)
+    print(f"[OK] Saved {out_model.relative_to(ROOT).as_posix()} ({len(all_ok):,} rows, {time.time() - t0:.1f}s)", flush=True)
 
 
 if __name__ == "__main__":

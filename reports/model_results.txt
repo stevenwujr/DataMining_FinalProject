@@ -73,5 +73,5 @@ XGBoost        2,712 元   13.5%        0.1%  0.893  2,588 元   13.0%  0.868  1
 [圖] reports/figures/model_04_shap_beeswarm.png
 [圖] reports/figures/model_05_shap_dependence.png
 
-已輸出每筆預測：data\processed\predictions.csv
+已輸出每筆預測：data/processed/predictions.csv
 已儲存最終模型：models/xgb_rent.joblib（XGBoost，以全部 113,756 筆重新訓練）

@@ -144,7 +144,7 @@ def download_pois() -> pd.DataFrame:
     x, y = wgs84_to_twd97(poi["lon"].to_numpy(), poi["lat"].to_numpy())
     poi["x_3826"], poi["y_3826"] = np.round(x, 2), np.round(y, 2)
     poi.to_csv(POI_OUT, index=False, encoding="utf-8-sig")
-    print(f"[OK] Saved {len(poi):,} POIs -> {POI_OUT.relative_to(ROOT)}", flush=True)
+    print(f"[OK] Saved {len(poi):,} POIs -> {POI_OUT.relative_to(ROOT).as_posix()}", flush=True)
     return poi
 
 
@@ -187,7 +187,7 @@ def main() -> None:
     feats = build_life_features(geo[["x_3826", "y_3826"]].to_numpy(dtype=np.float64), poi)
     feats.insert(0, "編號", geo["編號"])
     feats.to_csv(FEAT_OUT, index=False, encoding="utf-8-sig")
-    print(f"[OK] Saved {len(feats):,} rows -> {FEAT_OUT.relative_to(ROOT)}", flush=True)
+    print(f"[OK] Saved {len(feats):,} rows -> {FEAT_OUT.relative_to(ROOT).as_posix()}", flush=True)
     print(feats.describe().T[["mean", "50%", "max"]].round(1).to_string())
 
 

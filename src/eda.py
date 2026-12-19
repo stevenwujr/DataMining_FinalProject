@@ -33,7 +33,8 @@ DIVERGING = LinearSegmentedColormap.from_list("div", [ORANGE, "#efeeea", BLUE])
 SEQ_BLUE = LinearSegmentedColormap.from_list("seq", ["#eef4fc", BLUE, "#0d3a73"])
 
 plt.rcParams.update({
-    "font.family": ["Microsoft JhengHei", "sans-serif"],
+    # Windows 用微軟正黑體；macOS 沒有，依序改用蘋方、黑體（避免中文變方塊）
+    "font.family": ["Microsoft JhengHei", "PingFang TC", "Heiti TC", "sans-serif"],
     "axes.unicode_minus": False,
     "figure.facecolor": SURFACE, "axes.facecolor": SURFACE, "savefig.facecolor": SURFACE,
     "axes.edgecolor": GRID, "axes.labelcolor": INK2, "text.color": INK,
@@ -85,7 +86,7 @@ def fig_type_distribution(df):
 
 
 def fig_district_box(df):
-    """2. 各行政區每坪月租（整戶），含同區離散程度——回應老師的『同地段差異』。"""
+    """2. 各行政區每坪月租（整戶），含同區離散程度——回應期中回饋的『同地段差異』。"""
     d = df[df["出租型態"] == "整棟(戶)出租"]
     stats = d.groupby(["縣市", "鄉鎮市區"])["每坪月租"].agg(
         n="size", median="median",
@@ -197,7 +198,7 @@ def fig_binary(df):
 
 
 def fig_social(df):
-    """6. 社宅包租代管 vs 一般：同區比較（整戶）——回應老師的補助問題。"""
+    """6. 社宅包租代管 vs 一般：同區比較（整戶）——回應期中回饋的補助問題。"""
     d = df[df["出租型態"] == "整棟(戶)出租"]
     g = d.groupby(["縣市", "鄉鎮市區", "社會住宅包租代管"])["每坪月租"].agg(["median", "size"]).unstack()
     g = g[(g[("size", 0)] >= 20) & (g[("size", 1)] >= 20)]

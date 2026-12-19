@@ -25,6 +25,7 @@ VERDICT_STYLE = {
 }
 MODES = ["地圖點選", "路段", "捷運站", "全區典型位置"]
 HISTORY_MAX = 5
+MRT_NEAR, MRT_ALL = "鄰近", "全部"  # 捷運站「範圍」選單的兩個固定選項，其餘為各路線名稱
 # 網站選項 -> 模型訓練時的「租賃住宅服務」類別（「一般包租」僅 683 筆，不另列，歸入不確定）
 SERVICES = {
     "一般（不確定就選這個）": "未填",
@@ -70,8 +71,8 @@ def set_search(loc: dict, city: str, district: str, record: bool = True) -> None
     ss.view = (loc["lat"], loc["lon"])
     ss.map_nonce += 1
     if record:
-        item = {"mode": ss.mode, "city": city, "district": district,
-                "road": ss.get("road"), "mrt": ss.get("mrt"), "search": ss.search}
+        item = {"mode": ss.mode, "city": city, "district": district, "road": ss.get("road"),
+                "mrt_scope": ss.get("mrt_scope", MRT_NEAR), "station": loc.get("station"), "search": ss.search}
         ss.history = [h for h in ss.history
                       if dist_m((h["search"]["lat"], h["search"]["lon"]), ss.view) > 5][-(HISTORY_MAX - 1):] + [item]
 
@@ -83,6 +84,8 @@ def on_city() -> None:
 
 
 def on_district() -> None:
+    if ss.mode == "捷運站":  # 手動換區：回到「鄰近的捷運站」，車站改用新行政區的預設站
+        ss.mrt_scope, ss.mrt, ss.mrt_all = MRT_NEAR, None, None
     if ss.mode == "地圖點選":  # 地圖模式下手動換區：把搜尋點移到該區典型位置
         loc = rc.resolve_location(ss.city, ss.district, "全區典型位置")
         set_search({**loc, "mode": "地圖點選", "label": f"{ss.city}{ss.district}（行政區中心）"},
@@ -122,9 +125,56 @@ def restore(i: int) -> None:
     ss.mode, ss.city, ss.district = h["mode"], h["city"], h["district"]
     if h["road"]:
         ss.road = h["road"]
-    if h["mrt"]:
-        ss.mrt = h["mrt"]
+    if h.get("station"):
+        ss.mrt_scope = h.get("mrt_scope", MRT_NEAR)
+        ss.mrt, ss.mrt_all = (None, h["station"]) if ss.mrt_scope == MRT_ALL else (h["station"], None)
     set_search(h["search"], h["city"], h["district"], record=False)
+
+
+# ---------------- 捷運站選單 ----------------
+def mrt_options(scope: str) -> list[str]:
+    if scope == MRT_NEAR:
+        return rc.mrt_nearby(ss.city, ss.district)
+    if scope == MRT_ALL:
+        return rc.mrt_all()
+    return rc.mrt_line(scope)
+
+
+def mrt_default(scope: str, opts: list[str]) -> str | None:
+    """預設車站：只挑目前行政區內的站，避免系統自己切換行政區；找不到就留空讓使用者選。"""
+    if scope != MRT_NEAR:
+        return None
+    st_ = rc.stations
+    return next((k for k in opts if st_.at[k, "city"] == ss.city and st_.at[k, "district"] == ss.district), None)
+
+
+def scope_label(scope: str) -> str:
+    if scope == MRT_NEAR:
+        return "📍 鄰近的捷運站"
+    if scope == MRT_ALL:
+        return "🔍 全部車站（依站名搜尋）"
+    return f"🚇 {scope}（{len(rc.mrt_line(scope))} 站）"
+
+
+def on_scope() -> None:
+    """換範圍：目前的車站若在新清單裡就保留，否則用預設（或留空）。"""
+    cur = (ss.search or {}).get("station")
+    ss.mrt_all = None
+    if ss.mrt_scope != MRT_ALL:
+        opts = mrt_options(ss.mrt_scope)
+        ss.mrt = cur if cur in opts else mrt_default(ss.mrt_scope, opts)
+
+
+def on_station(key: str) -> None:
+    """選到別區（或別縣市）的站：縣市、行政區跟著切換，估價才會用對的行政區。"""
+    k = rc.station_key(ss.get(key))
+    if not k:
+        return
+    ss.user_pick = True  # 使用者親自選的站：即使前一個搜尋點是典型位置，也要記入搜尋紀錄
+    r = rc.stations.loc[k]
+    if (r["city"], r["district"]) != (ss.city, ss.district):
+        ss.city, ss.district = r["city"], r["district"]
+        ss.mrt_note = f"「{r['name']}」在{r['city']}{r['district']}，行政區已切換為{r['district']}。"
 
 
 # ---------------- 輸入 ----------------
@@ -141,7 +191,31 @@ with st.sidebar:
         selection = st.selectbox("選擇路段（依實價成交量排序，以整條路沿線統計）",
                                  rc.roads(city, district), key="road")
     elif mode == "捷運站":
-        selection = st.selectbox("選擇鄰近捷運站", rc.mrt_stations(city, district), key="mrt")
+        scopes = [MRT_NEAR, MRT_ALL] + rc.mrt_line_names
+        if ss.get("mrt_scope") not in scopes:
+            ss.mrt_scope = MRT_NEAR
+        scope = st.selectbox("範圍", scopes, key="mrt_scope", format_func=scope_label,
+                             filter_mode=None, on_change=on_scope)
+        opts = mrt_options(scope)
+        fmt = lambda k: rc.station_label(k, city, with_lines=scope in (MRT_NEAR, MRT_ALL))  # noqa: E731
+        if scope == MRT_ALL:
+            ss.mrt_all = rc.station_key(ss.get("mrt_all"))  # 統一成車站代號
+            if ss.mrt_all not in opts:
+                ss.mrt_all = None
+            selection = st.selectbox("輸入站名搜尋", opts, key="mrt_all", format_func=fmt,
+                                     placeholder="輸入站名，例如：象山", filter_mode="prefix",
+                                     on_change=on_station, args=("mrt_all",))
+        else:
+            ss.mrt = rc.station_key(ss.get("mrt"))  # 統一成車站代號
+            if ss.mrt not in opts:
+                ss.mrt = mrt_default(scope, opts)
+            selection = st.selectbox("捷運站", opts, key="mrt", format_func=fmt, filter_mode=None,
+                                     placeholder="選擇車站", on_change=on_station, args=("mrt",))
+            if scope == MRT_NEAR and mrt_default(scope, opts) is None:
+                st.caption(f"{district}沒有捷運站，選單列出最近的車站；選擇後會切換到車站所在的行政區。")
+        selection = rc.station_key(selection)
+        if ss.get("mrt_note"):
+            st.info(ss.pop("mrt_note"))
     elif mode == "全區典型位置":
         st.caption("行政區概估：典型位置無法代表整區，生活機能不顯示店數。")
     else:
@@ -154,13 +228,20 @@ with st.sidebar:
             set_search({**loc, "mode": "地圖點選", "label": f"{city}{district}（行政區中心）"}, city, district)
         elif ss.search.get("mode") != "地圖點選":  # 從其他模式切換過來：沿用目前位置
             ss.search = {**ss.search, "mode": "地圖點選"}
+    elif mode == "捷運站" and not selection:
+        # 還沒選車站：同一區就維持原本的搜尋點，換了區則先放在行政區典型位置
+        s = ss.search
+        if s is None or (s["city"], s["district"]) != (city, district):
+            set_search(rc.resolve_location(city, district, "全區典型位置"), city, district, record=False)
     else:
         loc = rc.resolve_location(city, district, mode, selection)
         s = ss.search
         if (s is None or s.get("mode") != loc["mode"]
                 or dist_m((s["lat"], s["lon"]), (loc["lat"], loc["lon"])) > 1):
             # 只切換定位方式（系統自動帶入第一個選項）不記入搜尋紀錄；使用者自己選路段／車站／行政區才記
-            set_search(loc, city, district, record=s is None or s.get("mode") == loc["mode"])
+            set_search(loc, city, district,
+                       record=s is None or s.get("mode") == loc["mode"] or ss.pop("user_pick", False))
+        ss.pop("user_pick", None)
     search = ss.search
 
     box = st.container(border=True)
@@ -218,8 +299,7 @@ x = {
     "附傢俱": int(furniture), "有電梯": int(elevator), "有管理員": int(manager),
     "租金含管理費": int(mgmt_fee), "設備": equip,
 }
-if mode == "地圖點選":
-    x["位置"] = search
+x["位置"] = search  # 一律以目前搜尋點估價（與地圖、側欄顯示的位置一致）
 if floor > total_floor:
     st.sidebar.warning("所在樓層高於總樓層數，請確認。")
 
