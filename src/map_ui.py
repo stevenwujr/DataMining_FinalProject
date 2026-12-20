@@ -9,6 +9,7 @@ from jinja2 import Template
 
 # (圖層代號, 名稱, 顏色, 預設顯示)
 LAYERS = [
+    ("submarket", "微區分區（250 m）", "#2563eb", True),
     ("food", "餐飲", "#D85A30", True),
     ("conv", "便利商店", "#378ADD", True),
     ("super", "超市／市場", "#639922", True),
@@ -22,8 +23,8 @@ COLOR = {k: c for k, _, c, _ in LAYERS}
 SEARCH_RED = "#E24B4A"
 
 CSS = """
-.hide-food .poi-food,.hide-conv .poi-conv,.hide-super .poi-super,.hide-pharm .poi-pharm,
-.hide-bank .poi-bank,.hide-mrt .lyr-mrt{display:none}
+.hide-submarket .lyr-submarket,.hide-food .poi-food,.hide-conv .poi-conv,.hide-super .poi-super,
+.hide-pharm .poi-pharm,.hide-bank .poi-bank,.hide-mrt .lyr-mrt{display:none}
 .r300 .d500,.r300 .rad-500{display:none}
 .leaflet-container:not(.r300) .rad-300{display:none}
 .lyr{background:#fff;border:1px solid #c9c8c2;border-radius:8px;font:12px/1.4 sans-serif;color:#2c2c2a;
@@ -161,9 +162,23 @@ def base_map(search: dict, mrt, road_pts=None, zoom: int = 16) -> folium.Map:
     return m
 
 
-def poi_layer(pois) -> folium.FeatureGroup:
-    """畫面中心周邊的生活機能點位（地圖拖曳後在伺服器端更新）。"""
-    fg = folium.FeatureGroup(name="生活機能")
+def poi_layer(pois, sub_cells=None) -> folium.FeatureGroup:
+    """畫面中心周邊的生活機能點位與 250 m 微區位分區網格（地圖拖曳後在伺服器端更新）。"""
+    fg = folium.FeatureGroup(name="生活機能與微區分區")
+    if sub_cells is not None and len(sub_cells):
+        for _, c in sub_cells.iterrows():
+            col = str(c["微區顏色"])
+            prem = float(c["區位溢價"])
+            tip = (f"{c['微區名稱']}（{c['次市場名稱']}）｜"
+                   f"區位溢價 {prem:+.1f}%｜每坪 {c['每坪月租']:,.0f} 元｜"
+                   f"{int(c['筆數'])} 筆｜{c['主要路段']}")
+            folium.Rectangle(
+                bounds=[[float(c["lat_min"]), float(c["lon_min"])],
+                        [float(c["lat_max"]), float(c["lon_max"])]],
+                color=col, weight=1.2, opacity=0.75,
+                fill=True, fill_color=col, fill_opacity=0.24,
+                className="lyr-submarket", tooltip=tip,
+            ).add_to(fg)
     for _, p in pois.iterrows():
         lyr = LAYER_OF.get(p["category"], "food")
         cls = f"poi poi-{lyr}" + (" d500" if p["dist_m"] > 300 else "")

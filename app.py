@@ -332,15 +332,17 @@ def map_panel() -> None:
     road_pts = rc.road_points(s["city"], s["district"], s["road"]) if s.get("mode") == "路段" else None
     m = base_map(s, rc.mrt, road_pts)  # 地圖 HTML 需保持固定，否則元件會整個重建、畫面跳回原點
     pois = rc.pois_near(*view, radius_m=500) if s.get("mode") != "全區典型位置" else rc.poi.iloc[:0].assign(dist_m=[])
+    sub_cells = rc.submarket_cells_near(*view, radius_m=1200)
     key = f"map_{ss.map_nonce}"
     st_folium(
         m, key=key, height=430, use_container_width=True,
-        returned_objects=["center", "zoom"], feature_group_to_add=poi_layer(pois),
+        returned_objects=["center", "zoom"], feature_group_to_add=poi_layer(pois, sub_cells),
         on_change=lambda: on_map_move(key),
     )
     off = dist_m(ss.view or view, (s["lat"], s["lon"]))
     road_legend = "　<span style='color:#2C2C2A'>●</span> 沿線成交物件"
-    legend = "　".join(f"<span style='color:{c}'>●</span> {n}" for k, n, c, _ in LAYERS if k != "mrt")
+    legend = "　".join(f"<span style='color:{c}'>{'■' if k == 'submarket' else '●'}</span> {n}"
+                       for k, n, c, _ in LAYERS if k != "mrt")
     st.markdown(
         f"<div style='font-size:0.8rem;color:#5f5e5a'>{legend}　<span style='color:#E24B4A'>●</span> 搜尋點　"
         f"<span style='color:#888780'>●</span> 畫面中心"
@@ -363,6 +365,64 @@ map_panel()
 
 
 # ---------------- 結果 ----------------
+def submarket_card(info: dict, mode: str) -> None:
+    """顯示全雙北 250 m 微區位次市場；若附近成交量不足則降回 1 km 或提示資料限制。"""
+    status = info.get("status", "insufficient")
+    st.subheader("微區位市場分區（250 m）")
+    if mode == "全區典型位置":
+        st.caption("目前使用「全區典型位置」，微區分區以該區中心點估計；改用「地圖點選」、「路段」或「捷運站」可看更精確的街廓分區。")
+
+    if status == "fine_250m":
+        col = info["micro_color"]
+        st.markdown(
+            f"<div style='display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 8px'>"
+            f"<span style='background:{col};color:#fff;padding:3px 10px;border-radius:5px;font-weight:600;font-size:0.9rem'>"
+            f"{info['micro_name']}</span>"
+            f"<span style='font-size:0.88rem;color:#5f5e5a'>6 群次市場：<b>{info['sub6_name']}</b></span>"
+            f"</div>", unsafe_allow_html=True)
+        tiles = [
+            ("地段區位溢價", f"{info['prem']:+.1f}%"),
+            ("物件條件貢獻", f"{info['obj']:+.1f}%"),
+            ("250 m 每坪月租", f"{info['rent']:,.0f} 元"),
+            ("街廓成交／套房", f"{info['n']:,} 筆（{info['studio']:.0f}%）"),
+        ]
+        html = "".join(
+            f"<div style='background:rgba(127,127,127,0.08);border-radius:6px;padding:7px 9px'>"
+            f"<div style='font-size:0.75rem;color:#888780'>{k}</div><div style='font-weight:600'>{v}</div></div>"
+            for k, v in tiles)
+        st.markdown(f"<div style='display:grid;grid-template-columns:repeat(4,1fr);gap:6px'>{html}</div>",
+                    unsafe_allow_html=True)
+        extra = f"同行政區內共橫跨 {info['district_zones']} 種微區分級。" if info.get("district_zones", 1) >= 2 else ""
+        st.caption(f"代表路段：{info['roads']}。{extra}（地圖上的半透明彩色方格即為周邊 250 m 微區分區，可於右上角圖層開關。）")
+    elif status == "coarse_1km":
+        col = info["micro_color"]
+        st.markdown(
+            f"<div style='display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0 6px'>"
+            f"<span style='background:{col};color:#fff;padding:2px 8px;border-radius:5px;font-weight:600;font-size:0.85rem'>"
+            f"{info['sub6_name']}（1 km 次市場）</span>"
+            f"<span style='font-size:0.85rem;color:#5f5e5a'>區位溢價 <b>{info['prem']:+.1f}%</b>｜"
+            f"每坪 {info['rent']:,.0f} 元（{info['n']:,} 筆）</span></div>", unsafe_allow_html=True)
+        near_note = (f"最近的 250 m 高解析度微區位於約 **{info['nearest_m']:,} m** 外的「{info['nearest_name']}」（{info['nearest_roads']}）。"
+                     if info.get("nearest_m") is not None else "")
+        st.info(
+            f"**此 250 m 街廓成交少於 10 筆，已自動改以 1 km 次市場呈現。** {near_note}\n\n"
+            f"限制說明：實價登錄租賃資料以透過仲介或包租代管成交為主（未含房東自租），為避免樣本過少導致區位溢價波動，"
+            f"系統僅對成交達門檻的 250 m 街廓顯示微區分級。",
+            icon="ℹ️",
+        )
+    else:
+        near_note = (f"最近的可分析微區距離約 **{info['nearest_m']:,} m**（{info['nearest_dist']}「{info['nearest_name']}」）。"
+                     if info.get("nearest_m") is not None else "")
+        st.warning(
+            f"**此處附近成交量少於可分析門檻，暫無法劃分微區位次市場**（250 m 需 ≥ 10 筆、1 km 需 ≥ 30 筆有效成交）。{near_note}\n\n"
+            f"**我們的資料限制：**\n"
+            f"- **資料來源限制**：實價登錄以仲介或包租代管案件為主，未涵蓋房東自租市場。\n"
+            f"- **地理分布限制**：雙北約 78% 土地為山區、河川、公園或非住宅用地，租屋成交原本就極少。\n"
+            f"- **統計穩定度門檻**：為避免僅憑少數個案造成分區失真，低成交網格不強制分群；上方模型估價仍可參考，建議對照鄰近熱鬧路段行情。",
+            icon="⚠️",
+        )
+
+
 def life_card(life: dict) -> None:
     kind = life["kind"]
     if kind == "district":
@@ -455,6 +515,9 @@ with left:
         text="標籤", color=alt.value("#52514e"))
     rule = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="#a3a29c").encode(x="x:Q")
     st.altair_chart((bars + text_pos + text_neg + rule).properties(height=300), width="stretch")
+
+    sub_info = rc.submarket_info(res.location["x_3826"], res.location["y_3826"], city + district)
+    submarket_card(sub_info, mode)
 
 with right:
     market = rc.market_type(city + district)

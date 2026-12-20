@@ -32,7 +32,27 @@ PROC = ROOT / "data" / "processed"
 MODEL = ROOT / "models" / "xgb_rent_model_life.joblib"
 CLEAN = PROC / "rentals_clean.csv"
 CLUSTERS = PROC / "district_clusters.csv"
+SUBMARKET_1KM = PROC / "submarket_cells.csv"
+SUBMARKET_250M = PROC / "submarket_cells_250m.csv"
 ROADS = PROC / "road_coords.csv"
+SUBMARKET_6_NAMES = {
+    1: "北市核心",
+    2: "都會內環",
+    3: "都會外環",
+    4: "汐止生活圈",
+    5: "新北西南外圍",
+    6: "淡水八里區",
+    0: "偏遠零星聚落",
+}
+SUBMARKET_6_COLORS = {
+    1: "#2563eb",
+    2: "#3b82f6",
+    3: "#14b8a6",
+    4: "#f59e0b",
+    5: "#fb923c",
+    6: "#ea580c",
+    0: "#78716c",
+}
 ROAD_LIFE = PROC / "road_life_stats.csv"
 GEOCODED = PROC / "rentals_geocoded.csv"
 LOCATE_MAX_M = 1500.0  # 地圖點選位置離最近成交物件超過此距離，視為沒有租屋資料
@@ -124,6 +144,20 @@ class RentChecker:
         )
         self.clusters = pd.read_csv(CLUSTERS, encoding="utf-8-sig").set_index("行政區")
         self.road_df = pd.read_csv(ROADS, encoding="utf-8-sig")
+
+        # 載入 1 km 與 250 m 租屋次市場網格（供全雙北微區位分區查詢與地圖呈現）
+        self.sub_1km = (pd.read_csv(SUBMARKET_1KM, encoding="utf-8-sig").set_index("格子")
+                        if SUBMARKET_1KM.exists() else pd.DataFrame())
+        if SUBMARKET_250M.exists():
+            self.sub_250m = pd.read_csv(SUBMARKET_250M, encoding="utf-8-sig")
+            self.sub_250m_idx = self.sub_250m.set_index("格子")
+            self.tree_sub250 = cKDTree(self.sub_250m[["x", "y"]].to_numpy(float))
+            self._dist_zone_cnt = self.sub_250m.groupby("行政區")["微區名稱"].nunique().to_dict()
+        else:
+            self.sub_250m = pd.DataFrame()
+            self.sub_250m_idx = pd.DataFrame()
+            self.tree_sub250 = None
+            self._dist_zone_cnt = {}
 
         # 載入三大空間 POI 資料集並建立 TWD97 cKDTree
         self._init_spatial_trees()
@@ -377,6 +411,82 @@ class RentChecker:
                 reason = reason.replace("筆數 < 100", "成交不足 100 筆")
                 return f"未分群（{reason}）"  # 例如瑞芳：缺少套房成交
         return None
+
+    def submarket_cells_near(self, lat: float, lon: float, radius_m: float = 1200.0) -> pd.DataFrame:
+        """回傳畫面中心周邊 radius_m 內的 250 m 微區位次市場網格（供地圖繪製）。"""
+        if self.tree_sub250 is None or self.sub_250m.empty:
+            return pd.DataFrame()
+        x, y = wgs84_to_twd97(np.array([lon]), np.array([lat]))
+        idx = self.tree_sub250.query_ball_point([float(x[0]), float(y[0])], r=radius_m)
+        if not idx:
+            return self.sub_250m.iloc[:0]
+        return self.sub_250m.iloc[idx]
+
+    def submarket_info(self, x_3826: float, y_3826: float, district: str) -> dict:
+        """查詢任意雙北座標所屬的 250 m 微區位次市場；若樣本不足則降回 1 km 或回傳低樣本提示。"""
+        cid_250 = f"{int(np.floor(x_3826 / 250))}_{int(np.floor(y_3826 / 250))}"
+        cid_1km = f"{int(np.floor(x_3826 / 1000))}_{int(np.floor(y_3826 / 1000))}"
+
+        nearest_info: dict = {}
+        if self.tree_sub250 is not None and not self.sub_250m.empty:
+            d_near, i_near = self.tree_sub250.query([x_3826, y_3826], k=1)
+            nr = self.sub_250m.iloc[int(i_near)]
+            nearest_info = {
+                "nearest_m": int(round(float(d_near))),
+                "nearest_name": str(nr["微區名稱"]),
+                "nearest_roads": str(nr["主要路段"]),
+                "nearest_dist": str(nr["行政區"]),
+            }
+
+        if not self.sub_250m_idx.empty and cid_250 in self.sub_250m_idx.index:
+            r = self.sub_250m_idx.loc[cid_250]
+            if isinstance(r, pd.DataFrame):
+                r = r.iloc[0]
+            sub6_id = int(r["次市場"])
+            return {
+                "status": "fine_250m",
+                "cid": cid_250,
+                "micro_name": str(r["微區名稱"]),
+                "micro_color": str(r["微區顏色"]),
+                "sub6_id": sub6_id,
+                "sub6_name": str(r["次市場名稱"]),
+                "prem": float(r["區位溢價"]),
+                "obj": float(r["物件條件"]),
+                "rent": float(r["每坪月租"]),
+                "n": int(r["筆數"]),
+                "studio": float(r["套房比例"]),
+                "age": float(r["屋齡"]),
+                "mrt_m": float(r["捷運距離"]),
+                "roads": str(r["主要路段"]),
+                "district_zones": int(self._dist_zone_cnt.get(district, 1)),
+            }
+
+        if not self.sub_1km.empty and cid_1km in self.sub_1km.index:
+            r = self.sub_1km.loc[cid_1km]
+            if isinstance(r, pd.DataFrame):
+                r = r.iloc[0]
+            sub6_id = int(r["次市場"])
+            return {
+                "status": "coarse_1km",
+                "cid": cid_1km,
+                "sub6_id": sub6_id,
+                "sub6_name": SUBMARKET_6_NAMES.get(sub6_id, "零星／未分群"),
+                "micro_color": SUBMARKET_6_COLORS.get(sub6_id, "#78716c"),
+                "prem": float(r["區位溢價"]),
+                "obj": float(r["物件條件"]),
+                "rent": float(r["每坪月租"]),
+                "n": int(r["筆數"]),
+                "studio": float(r["套房比例"]) * 100.0,
+                "age": float(r["屋齡"]),
+                "mrt_m": float(r["捷運距離"]),
+                **nearest_info,
+            }
+
+        return {
+            "status": "insufficient",
+            "district_market": self.market_type(district),
+            **nearest_info,
+        }
 
     # ---------- 空間特徵計算 ----------
     def compute_spatial_dict(self, x_3826: float, y_3826: float, row: dict) -> tuple[dict, dict]:
