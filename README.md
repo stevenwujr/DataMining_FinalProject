@@ -17,6 +17,122 @@ Data Mining 期末專題（第 2 組：吳承軒、葉承翰、周妤、巫佳�
 
 另附**租金合理性檢查工具（Streamlit）**：附全寬互動地圖（可收合圖層選單、拖曳瀏覽、「在這裡估價」、搜尋紀錄），支援依「地圖點選／路段／鄰近捷運站／全區典型位置」即時計算周邊捷運、高鐵、教學醫院與額滿學區空間特徵，輸出合理租金區間、偏貴／合理／划算判斷、周邊機能與生活機能摘要、SHAP 漲跌原因與近一年相似成交。
 
+## 專案流程圖
+
+### 系統架構
+
+黃色是資料來源，紫色是事先做好的分析，綠色是網站功能，灰色虛線是沒有放上網站的部分。
+
+```mermaid
+%%{init: {"look":"classic","theme":"default","flowchart":{"curve":"basis","wrappingWidth":400,"nodeSpacing":45,"rankSpacing":45}}}%%
+flowchart TB
+  subgraph SRC["資料來源：公開資料"]
+    D1[("實價登錄租賃<br/>159,315 筆")]
+    D2[("車站、醫院<br/>學校")]
+    D3[("OpenStreetMap<br/>生活機能店家")]
+  end
+  subgraph OFF["事先做好的分析：Python"]
+    P1["清理資料<br/>剩 114,907 筆"]
+    P2["門牌轉座標<br/>計算位置特徵"]
+    P3["基準模型 XGBoost<br/>35 個特徵"]
+    P4["最終模型 XGBoost<br/>83 個特徵"]
+    P5["行政區分群<br/>K-means"]
+    P6["異常偵測<br/>模型誤差＋Isolation Forest"]
+  end
+  subgraph WEB["租金健檢網站：Streamlit"]
+    W1["選位置、填物件條件"]
+    W2["即時湊齊 83 個特徵"]
+    W3["估計租金與合理區間"]
+    W4["SHAP 說明原因"]
+    W5["近一年相似成交"]
+    W6["行政區市場類型"]
+  end
+  U(["使用者"])
+  R(["看到估價結果"])
+  Q["寫進報告與簡報<br/>沒有放上網站"]
+  D1 --> P1
+  D2 --> P2
+  D3 --> P2
+  P1 --> P2
+  P1 --> P3
+  P1 --> P5
+  P1 --> P4
+  P2 --> P4
+  P3 --> P6
+  U --> W1
+  W1 --> W2
+  P2 --> W2
+  W2 --> W3
+  P4 --> W3
+  W3 --> W4
+  W1 --> W5
+  P1 --> W5
+  W1 --> W6
+  P5 --> W6
+  W3 --> R
+  W4 --> R
+  W5 --> R
+  W6 --> R
+  P6 -.-> Q
+  class D1,D2,D3 data
+  class P1,P2,P3,P4,P5,P6 work
+  class Q off
+  class W1,W2,W3,W4,W5,W6 web
+  class U,R user
+  classDef data fill:#FEF0C3,stroke:#B45309,color:#78350F
+  classDef work fill:#ECE9FE,stroke:#8B74D6,color:#333333
+  classDef web fill:#D1FAE5,stroke:#047857,color:#064E3B
+  classDef off fill:#F3F4F6,stroke:#6B7280,color:#374151,stroke-dasharray:5 5
+  classDef user fill:#FFFFFF,stroke:#333333,color:#333333
+  style SRC fill:#FFFDF5,stroke:#D6C88A
+  style OFF fill:#FAF9FF,stroke:#C4B8EC
+  style WEB fill:#F4FDF9,stroke:#8CCDB4
+```
+
+### 網站估價的判斷流程
+
+「1.5 公里內有成交物件」只在地圖上按「在這裡估價」時檢查；SHAP 列出的 8 個條件是合併後的條件（例如所有交通特徵算一項）。
+
+```mermaid
+%%{init: {"look":"classic","theme":"default","flowchart":{"curve":"basis","wrappingWidth":400,"nodeSpacing":45,"rankSpacing":45}}}%%
+flowchart TD
+  A(["使用者選位置、填物件條件"]) --> B{"用地圖選位置？"}
+  B -->|"否：路段、捷運站<br/>或行政區"| D["取得位置座標"]
+  B -->|是| C{"1.5 公里內<br/>有成交物件？"}
+  C -->|有| D
+  C -->|沒有| S["不估這個位置<br/>提醒移到有住宅的地方"]
+  S -->|重新選位置| A
+  D --> E["湊齊 83 個特徵<br/>使用者填 22 個，程式補 61 個"]
+  E --> F["XGBoost 估計每坪月租<br/>再乘上坪數"]
+  F --> G["算出約 80% 的合理區間"]
+  G --> H{"有填開價？"}
+  H -->|沒有| N["只顯示估計租金<br/>與合理區間"]
+  H -->|有| I{"開價高於<br/>區間上限？"}
+  I -->|是| R1["偏貴"]
+  I -->|否| J{"開價低於<br/>區間下限？"}
+  J -->|是| R2["划算"]
+  J -->|否| R3["合理"]
+  N --> X["SHAP 列出影響租金<br/>最大的 8 個條件"]
+  R1 --> X
+  R2 --> X
+  R3 --> X
+  X --> K{"近一年有<br/>相似成交？"}
+  K -->|有| Y["列出相似成交<br/>與月租中位數"]
+  K -->|沒有| Z["提醒估計的<br/>不確定性較高"]
+  Y --> END(["附上使用限制"])
+  Z --> END
+  class A,B,C,D,E,F,G,I,J,X,K base
+  class H gate
+  class S stop
+  class N,R1,R2,R3,Y,Z,END ok
+  classDef base fill:#ECE9FE,stroke:#8B74D6,color:#333333
+  classDef gate fill:#FEF0C3,stroke:#B45309,color:#78350F
+  classDef stop fill:#FEE2E2,stroke:#B91C1C,color:#7F1D1D
+  classDef ok fill:#D1FAE5,stroke:#047857,color:#064E3B
+```
+
+其他流程圖（專題流程、特徵來源、模型訓練）見 [workflow_mermaid.md](workflow_mermaid.md)。
+
 ---
 
 ## 模型演進與實驗紀錄
